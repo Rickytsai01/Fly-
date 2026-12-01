@@ -1603,13 +1603,14 @@
             const wingR = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.45), birdWingMat);
             wingR.position.x = 0.7;
             bObj.add(body, wingL, wingR);
+            bObj.scale.setScalar(0.08); // 10 m/world unit: bird geometry is reduced to a real-world scale.
             flockGroup.add(bObj);
             birds.push({ wingL, wingR, phase: Math.random() * Math.PI * 2 });
           }
 
           hazardGroup.add(flockGroup);
           const routeHeading = Math.atan2(arr.x - dep.x, -(arr.z - dep.z));
-          birdFlocks.push({ group: flockGroup, birds, heading: routeHeading + (Math.random() - 0.5) * 1.1, speed: 4.0 + Math.random() * 2.2, hitCooldown: 0 });
+          birdFlocks.push({ group: flockGroup, birds, heading: routeHeading + (Math.random() - 0.5) * 1.1, speed: (4.0 + Math.random() * 2.2) * M_TO_WORLD, hitCooldown: 0 });
         }
       }
 
@@ -2339,7 +2340,7 @@
           for (let seg = 0; seg < points.length - 1 && safe; seg++) {
             const [ax, az] = points[seg], [bx, bz] = points[seg + 1];
             const lengthM = Math.hypot(bx - ax, bz - az) * WORLD_TO_M;
-            const samples = Math.max(2, Math.ceil(lengthM / 1500));
+            const samples = Math.max(2, Math.ceil(lengthM / 500));
             for (let i = 1; i <= samples; i++) {
               const t = i / samples, margin = marginAt(ax + (bx - ax) * t, az + (bz - az) * t, flown + lengthM * t);
               minimumMargin = Math.min(minimumMargin, margin);
@@ -3034,13 +3035,22 @@
           }
           if (fl.hitCooldown > 0) fl.hitCooldown -= rawDt;
           if (state.phase === 'FLIGHT' && !state.onGround && fl.hitCooldown <= 0 && !state.birdStruck) {
-            // Use a swept proximity envelope rather than a tiny centre-to-centre sphere.
-            // This accounts for the flock's spread and aircraft movement between frames.
-            const dx = state.pos.x - fl.group.position.x;
-            const dz = state.pos.z - fl.group.position.z;
-            const horizontalDistance = Math.hypot(dx, dz);
-            const verticalDistance = Math.abs(state.pos.y - fl.group.position.y);
-            if (horizontalDistance < 34 && verticalDistance < 30) {
+            // Test relative swept motion for a close physical encounter. World-unit thresholds
+            // match the scaled bird flock and aircraft model (1 world unit = 10 m).
+            const birdVx = Math.sin(fl.heading) * fl.speed;
+            const birdVz = -Math.cos(fl.heading) * fl.speed;
+            const aircraftVelocity = FlightPhysics.groundVelocity(state.speed, state.heading, state.verticalSpeedMs, getWindVectorAtTime(), false);
+            const startX = state.pos.x - fl.group.position.x;
+            const startZ = state.pos.z - fl.group.position.z;
+            const relativeVx = aircraftVelocity.xMs * M_TO_WORLD - birdVx;
+            const relativeVz = aircraftVelocity.zMs * M_TO_WORLD - birdVz;
+            const relativeSpeedSq = relativeVx * relativeVx + relativeVz * relativeVz;
+            const closestTime = relativeSpeedSq > 1e-8
+              ? THREE.MathUtils.clamp(-(startX * relativeVx + startZ * relativeVz) / relativeSpeedSq, 0, dt)
+              : 0;
+            const horizontalDistance = Math.hypot(startX + relativeVx * closestTime, startZ + relativeVz * closestTime);
+            const verticalDistance = Math.abs(state.pos.y + state.verticalSpeedMs * M_TO_WORLD * closestTime - fl.group.position.y);
+            if (horizontalDistance < 5.0 && verticalDistance < 1.0) {
               fl.hitCooldown = 30;
               triggerEngineFlameoutDive(true);
               showNavToast('🪽 鳥擊！引擎可能受損，請依照程序控制飛機並準備緊急降落。');
