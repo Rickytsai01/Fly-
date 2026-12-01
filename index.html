@@ -847,6 +847,10 @@
         return runways;
       }
 
+      function getFlightControlAuthority() {
+        return state.autopilot ? 'AUTOPILOT' : 'MANUAL';
+      }
+
       const AIRCRAFT_SPECS = {
         prop: {
           id: 'prop', name: 'Cessna 172 Skyhawk', short: 'C172',
@@ -893,7 +897,7 @@
         unpoweredDive: false, diveRecoveryHold: 0, diveTimer: 0, diveRollBias: 0,
         birdStruck: false, inStormCell: false, lightningCooldown: 0, lightningEffectTimer: 0,
         lastAnnouncedKmBracket: 9999, lastTouchdownVs: -160,
-        mouseNormX: 0, mouseNormY: 0, joyX: 0, joyY: 0, keys: {},
+        mouseNormX: 0, mouseNormY: 0, joyX: 0, joyY: 0, keys: {}, physicalKeysDown: {}, manualInputRearmRequired: false,
         autoLandRequested: false, autoLandCaptured: false, autoLandFinalCaptured: false, autoLandRunwayReverse: false, atcLast: "", atcCleared: false, atcPhaseAnnounced: "", atcApproachAreaAnnounced: false, timeOfDay: 0, autoTimeCycleTimer: 0, windShearCooldown: 0,
         simSpeedOptions: [1,5,10,20], speedOptionIndex: 0, atcTimer: 0,
         physicsAccumulator: 0, pendingLandingResult: false
@@ -1652,13 +1656,14 @@
       function disconnectAutopilot(reason, message) {
         if (!state.autopilot) return;
         state.autopilot = false; state.apPhase = 'OFF'; state.apDisconnectReason = reason;
+        clearManualFlightInputState(true);
         state.autoLandRequested = false; state.autoLandCaptured = false; state.autoLandFinalCaptured = false;
         state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
         const btn = document.getElementById('btnAutopilot');
         btn.className = 'btn-sim px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300 cursor-pointer';
         btn.textContent = '🤖 AP 關';
         SoundEngine.playApDisconnect();
-        if (message) showNavToast(`⚠️ ${message}（解除原因：${reason}）`);
+        if (message) showNavToast(`⚠️ ${message}（解除原因：${reason}）` + (state.manualInputRearmRequired ? ' 重新接管前請放開按鍵並將搖桿回中。' : ''));
       }
 
       function triggerEngineFlameoutDive(isBirdStrike) {
@@ -2242,6 +2247,7 @@
       }
 
       function beginTakeoffRunDirectly() {
+        if (state.autopilot) return;
         prepareMissionCommon();
         state.phase = 'FLIGHT';
         state.boardingProgress = 1;
@@ -2256,6 +2262,7 @@
       }
 
       function startTaxiwayPractice() {
+        if (state.autopilot) return;
         const { dep, arr } = prepareMissionCommon('taxiway');
         state.phase = 'FLIGHT';
         state.boardingProgress = 1;
@@ -2268,6 +2275,7 @@
       }
 
       function startMissionWithBoarding() {
+        if (state.autopilot) return;
         const { dep, arr } = prepareMissionCommon();
         state.phase = 'BOARDING';
         state.boardingProgress = 0;
@@ -2282,7 +2290,7 @@
       }
 
       function finishBoardingAndReadyForTakeoff() {
-        if (state.phase !== 'BOARDING') return;
+        if (state.autopilot || state.phase !== 'BOARDING') return;
         state.phase = 'FLIGHT';
         state.boardingProgress = 1;
         document.getElementById('boardingBanner').classList.add('hidden');
@@ -2527,16 +2535,27 @@
         cockpitGroup.visible = true;
         worldPlaneGroup.visible = false;
 
-        // 讀取自定義鍵盤按鍵輸入
-        let inputPitch = 0, rollInput = 0, yawInput = 0;
-        if (isActionPressed('pitchUp')) inputPitch += 0.92;
-        if (isActionPressed('pitchDown')) inputPitch -= 0.92;
-        if (isActionPressed('rollLeft')) rollInput -= 0.95;
-        if (isActionPressed('rollRight')) rollInput += 0.95;
-        if (isActionPressed('yawLeft')) yawInput -= 0.85;
-        if (isActionPressed('yawRight')) yawInput += 0.85;
+        // 固定整個物理影格的控制權；搖桿按鈕若在本影格解除 AP，軸值仍不得穿透。
+        const controlAuthority = getFlightControlAuthority();
+        const autopilotOwnedFrame = controlAuthority === 'AUTOPILOT';
+        if (!autopilotOwnedFrame && state.manualInputRearmRequired && manualFlightInputsAreNeutral()) {
+          state.manualInputRearmRequired = false;
+          showNavToast('手動控制已重新就緒；請重新輸入飛行指令。');
+        }
+        const acceptPlayerFlightInputs = controlAuthority === 'MANUAL' && !autopilotOwnedFrame && !state.autopilot && !state.manualInputRearmRequired;
 
-        if (!state.autopilot && !state.unpoweredDive && state.fuelPct > 0) {
+        // 只有手動控制權已就緒時才讀取玩家飛行輸入。
+        let inputPitch = 0, rollInput = 0, yawInput = 0;
+        if (acceptPlayerFlightInputs) {
+          if (isActionPressed('pitchUp')) inputPitch += 0.92;
+          if (isActionPressed('pitchDown')) inputPitch -= 0.92;
+          if (isActionPressed('rollLeft')) rollInput -= 0.95;
+          if (isActionPressed('rollRight')) rollInput += 0.95;
+          if (isActionPressed('yawLeft')) yawInput -= 0.85;
+          if (isActionPressed('yawRight')) yawInput += 0.85;
+        }
+
+        if (acceptPlayerFlightInputs && !state.unpoweredDive && state.fuelPct > 0) {
           if (isActionPressed('throttleUp')) {
             state.throttle = Math.min(1.0, state.throttle + 0.55 * dt);
             if (state.onGround && state.brake && state.throttle > 0.1) state.brake = false;
@@ -2546,45 +2565,47 @@
           }
         }
 
-        if (state.controlMode === 'desktop') {
+        if (acceptPlayerFlightInputs && !state.autopilot && state.controlMode === 'desktop') {
           const deadzone = 0.07;
           const mx = Math.abs(state.mouseNormX) < deadzone ? 0 : (state.mouseNormX - Math.sign(state.mouseNormX) * deadzone) / (1 - deadzone);
           const my = Math.abs(state.mouseNormY) < deadzone ? 0 : (state.mouseNormY - Math.sign(state.mouseNormY) * deadzone) / (1 - deadzone);
           rollInput += mx * 1.1;
           inputPitch += (state.invertY ? -my : my) * 1.1;
-        } else if (state.controlMode === 'mobile') {
+        } else if (acceptPlayerFlightInputs && !state.autopilot && state.controlMode === 'mobile') {
           rollInput += state.joyX * 1.15;
           inputPitch += (state.invertY ? -state.joyY : state.joyY) * 1.15;
         } else if (state.controlMode === 'gamepad') {
           const pads = getConnectedGamepads();
           const gp = getActiveGamepad(pads);
           if (gp) {
-            rollInput += GamepadControls.readAxis(gp, gamepadSettings, 'roll') * 1.15;
-            const pitchAxis = GamepadControls.readAxis(gp, gamepadSettings, 'pitch');
-            inputPitch += (state.invertY ? -pitchAxis : pitchAxis) * 1.15;
-            yawInput += GamepadControls.readAxis(gp, gamepadSettings, 'yaw');
-            const throttleInput = GamepadControls.readThrottle(gp, gamepadSettings);
-            if (!state.autopilot && !state.unpoweredDive && state.fuelPct > 0 && throttleInput !== null) state.throttle = throttleInput;
-            const brakeInput = GamepadControls.readBrake(gp, gamepadSettings);
-            if (!state.autopilot && brakeInput !== null) state.brake = brakeInput >= 0.55;
             processGamepadButtonActions(gp);
+            if (acceptPlayerFlightInputs && !state.autopilot) {
+              rollInput += GamepadControls.readAxis(gp, gamepadSettings, 'roll') * 1.15;
+              const pitchAxis = GamepadControls.readAxis(gp, gamepadSettings, 'pitch');
+              inputPitch += (state.invertY ? -pitchAxis : pitchAxis) * 1.15;
+              yawInput += GamepadControls.readAxis(gp, gamepadSettings, 'yaw');
+              const throttleInput = GamepadControls.readThrottle(gp, gamepadSettings);
+              if (!state.unpoweredDive && state.fuelPct > 0 && throttleInput !== null) state.throttle = throttleInput;
+              const brakeInput = GamepadControls.readBrake(gp, gamepadSettings);
+              if (brakeInput !== null) state.brake = brakeInput >= 0.55;
+            }
           } else {
             state.gamepadButtonsDown = {};
-            if (!state.autopilot && gamepadSettings.axes.brake >= 0) state.brake = false;
+            if (acceptPlayerFlightInputs && gamepadSettings.axes.brake >= 0) state.brake = false;
           }
         }
 
         // 若開啟「電腦模式也顯示觸控按鈕」，允許同時使用虛擬搖桿輔助
-        if (state.controlMode === 'desktop' && userLayout.showTouchOnDesktop && (state.joyX !== 0 || state.joyY !== 0)) {
+        if (acceptPlayerFlightInputs && !state.autopilot && state.controlMode === 'desktop' && userLayout.showTouchOnDesktop && (state.joyX !== 0 || state.joyY !== 0)) {
           rollInput += state.joyX * 1.15;
           inputPitch += (state.invertY ? -state.joyY : state.joyY) * 1.15;
         }
 
-        if (state.autopilot) { inputPitch = 0; rollInput = 0; yawInput = 0; }
+        if (autopilotOwnedFrame || state.autopilot || state.manualInputRearmRequired) { inputPitch = 0; rollInput = 0; yawInput = 0; }
         inputPitch = THREE.MathUtils.clamp(inputPitch, -1, 1);
         rollInput = THREE.MathUtils.clamp(rollInput, -1, 1);
         yawInput = THREE.MathUtils.clamp(yawInput, -1, 1);
-        state.rudder = yawInput;
+        if (!autopilotOwnedFrame && !state.autopilot && !state.manualInputRearmRequired) state.rudder = yawInput;
 
         const arrAp = getAirport(state.arrCode);
         const dxArr = arrAp.x - state.pos.x;
@@ -3333,8 +3354,12 @@
         if (state.autopilot) {
           apPhaseEl.classList.remove('hidden');
           const apStatusPhase = state.apTerrainStatus === 'AVOID' ? '繞避地形' : state.apPhase;
-          apPhaseEl.textContent = 'AP:' + apStatusPhase + ' 電腦接管 ' + state.arrCode + '/' + state.cruiseAltM.toLocaleString() + 'm';
-          apPhaseEl.title = '電腦獨占飛行控制；目標航點 ' + state.arrCode + '，目標高度 ' + state.cruiseAltM.toLocaleString() + ' m。高度、速度及航向見飛行儀表。按 AP 按鈕或專用 AP 鍵解除。';
+          apPhaseEl.textContent = 'AP:' + apStatusPhase + ' 電腦獨占・玩家輸入鎖定 ' + state.arrCode + '/' + state.cruiseAltM.toLocaleString() + 'm';
+          apPhaseEl.title = '自動駕駛已啟用：電腦獨占飛機控制，玩家飛行輸入已鎖定。目標航點 ' + state.arrCode + '，目標高度 ' + state.cruiseAltM.toLocaleString() + ' m。高度、速度及航向見飛行儀表。按 AP 按鈕或專用 AP 鍵解除。';
+        } else if (state.manualInputRearmRequired) {
+          apPhaseEl.classList.remove('hidden');
+          apPhaseEl.textContent = '手動接管待命：請放開按鍵並將操縱裝置回中';
+          apPhaseEl.title = '已解除自動駕駛。為避免殘留輸入造成突然操控，待按鍵放開、搖桿回中或油門位置與目前設定一致後，手動飛行控制才會重新啟用。';
         } else {
           apPhaseEl.classList.add('hidden');
         }
@@ -3445,7 +3470,7 @@
       }
 
       function toggleGear() {
-        if (state.autopilot) return;
+        if (state.autopilot || state.manualInputRearmRequired) return;
         const spec = AIRCRAFT_SPECS[state.selectedAircraft];
         if (!spec.retractableGear) { SoundEngine.playTone(220, 0.16, 'square', 0.18); return; }
         state.gearDown = !state.gearDown;
@@ -3453,13 +3478,13 @@
       }
 
       function toggleBrake() {
-        if (state.autopilot) return;
+        if (state.autopilot || state.manualInputRearmRequired) return;
         state.brake = !state.brake;
         SoundEngine.playTone(state.brake ? 280 : 420, 0.12, 'sine', 0.18);
       }
 
       function cycleFlaps() {
-        if (state.autopilot) return;
+        if (state.autopilot || state.manualInputRearmRequired) return;
         const detents = [0, 0.33, 0.66, 1];
         const nearest = detents.reduce((best, value, index) => Math.abs(value - state.flaps) < Math.abs(detents[best] - state.flaps) ? index : best, 0);
         state.flaps = detents[(nearest + 1) % detents.length];
@@ -3475,6 +3500,7 @@
       }
 
       function cycleSimSpeed() {
+        if (state.autopilot || state.manualInputRearmRequired) return;
         state.speedOptionIndex = (state.speedOptionIndex + 1) % state.simSpeedOptions.length;
         state.simSpeed = state.simSpeedOptions[state.speedOptionIndex];
         document.getElementById('btnSimSpeed').textContent = `⏩ ${state.simSpeed}x`;
@@ -3485,8 +3511,9 @@
           disconnectAutopilot('玩家手動關閉', '玩家已手動關閉自動駕駛。');
           return;
         }
+        if (state.phase !== 'FLIGHT') return;
         state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
-        state.keys = {}; state.joyX = 0; state.joyY = 0; state.mouseNormX = 0; state.mouseNormY = 0; state.rudder = 0;
+        clearManualFlightInputState(false);
         if (state.onGround) {
           state.apDeparturePlanInitialized = false; state.apDepartureBlocked = false;
           state.apDepartureTerrainTimer = 0; state.apDepartureHeading = 0; state.apDepartureRunwayHeading = 0;
@@ -3574,6 +3601,7 @@
       }
 
       function enterLayoutEditor() {
+        if (state.autopilot) { showNavToast('自動駕駛控制中：飛行期間暫停排版編輯。'); return; }
         state.isLayoutEditing = true;
         state.isPaused = true;
         document.body.classList.add('layout-editing');
@@ -3639,6 +3667,7 @@
           handleDragMove(e.clientX, e.clientY);
           return;
         }
+        if (state.autopilot) { state.mouseNormX = 0; state.mouseNormY = 0; return; }
         if (state.controlMode !== 'desktop' || state.phase !== 'FLIGHT' || state.isLayoutEditing) return;
         const cx = window.innerWidth * 0.5;
         const cy = window.innerHeight * 0.5;
@@ -3772,7 +3801,7 @@
 
       const hudThrottleBox = document.getElementById('hudThrottleBox');
       hudThrottleBox.addEventListener('click', (e) => {
-        if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+        if (state.autopilot || state.manualInputRearmRequired || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
         SoundEngine.init();
         const bar = hudThrottleBox.querySelector('div');
         const rect = bar.getBoundingClientRect();
@@ -3786,6 +3815,7 @@
       document.getElementById('hudFlapStat').addEventListener('click', () => { if (!state.isLayoutEditing) cycleFlaps(); });
 
       window.addEventListener('keydown', (e) => {
+        state.physicalKeysDown[e.code] = true;
         // 若正在按鍵綁定視窗中等待輸入
         if (listeningKeyTarget) {
           e.preventDefault();
@@ -3837,6 +3867,11 @@
           return;
         }
 
+        if (state.manualInputRearmRequired && KEY_ACTION_DEFS.some(def => !['toggleAp', 'cycleView', 'toggleMenu'].includes(def.id) && (userKeybinds[def.id] || def.defaults).includes(e.code))) {
+          state.keys[e.code] = false;
+          return;
+        }
+
         if (state.phase === 'FLIGHT' && !wasPressed) {
           SoundEngine.init();
           if (!state.unpoweredDive && state.fuelPct > 0) {
@@ -3859,7 +3894,7 @@
         }
       });
 
-      window.addEventListener('keyup', (e) => { state.keys[e.code] = false; });
+      window.addEventListener('keyup', (e) => { state.keys[e.code] = false; state.physicalKeysDown[e.code] = false; });
 
       // 虛擬搖桿觸控與滑鼠拖曳支援（讓電腦模式顯示按鈕時也能用滑鼠點擊拖曳搖桿）
       const joyZone = document.getElementById('joyZone');
@@ -3890,8 +3925,20 @@
         state.joyY = 0;
       };
 
+      let throttleTouchIds = new Set();
+      let thrMouseDown = false;
+      function clearManualFlightInputState(requireNeutralRearm) {
+        state.keys = {};
+        state.joyX = 0; state.joyY = 0;
+        state.mouseNormX = 0; state.mouseNormY = 0; state.rudder = 0;
+        joyTouchId = null; joyMouseDown = false;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+        throttleTouchIds.clear(); thrMouseDown = false;
+        state.manualInputRearmRequired = !!requireNeutralRearm;
+      }
+
       joyZone.addEventListener('touchstart', (e) => {
-        if (state.isLayoutEditing) return;
+        if (state.isLayoutEditing || state.autopilot || state.manualInputRearmRequired) return;
         e.preventDefault();
         const t = e.changedTouches[0];
         joyTouchId = t.identifier;
@@ -3908,7 +3955,7 @@
       joyZone.addEventListener('touchcancel', resetJoy);
 
       joyZone.addEventListener('mousedown', (e) => {
-        if (state.isLayoutEditing) return;
+        if (state.isLayoutEditing || state.autopilot || state.manualInputRearmRequired) return;
         joyMouseDown = true;
         updateJoyFromClient(e.clientX, e.clientY);
       });
@@ -3919,23 +3966,25 @@
 
       // 節流閥滑桿支援觸控與滑鼠
       const throttleTrack = document.getElementById('throttleTrack');
-      let thrMouseDown = false;
       function updateThrottleFromClientY(clientY) {
-        if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+        if (state.autopilot || state.manualInputRearmRequired || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
         const rect = throttleTrack.getBoundingClientRect();
         const ratio = 1 - THREE.MathUtils.clamp((clientY - rect.top) / rect.height, 0, 1);
         state.throttle = ratio;
         if (state.onGround && state.brake && ratio > 0.05) state.brake = false;
       }
-      throttleTrack.addEventListener('touchstart', (e) => { if (!state.isLayoutEditing) { e.preventDefault(); updateThrottleFromClientY(e.changedTouches[0].clientY); } }, { passive: false });
-      throttleTrack.addEventListener('touchmove', (e) => { if (!state.isLayoutEditing) { e.preventDefault(); updateThrottleFromClientY(e.changedTouches[0].clientY); } }, { passive: false });
-      throttleTrack.addEventListener('mousedown', (e) => { if (!state.isLayoutEditing) { thrMouseDown = true; updateThrottleFromClientY(e.clientY); } });
+      throttleTrack.addEventListener('touchstart', (e) => { if (!state.isLayoutEditing) { e.preventDefault(); if (state.autopilot || state.manualInputRearmRequired) return; for (const t of e.changedTouches) throttleTouchIds.add(t.identifier); updateThrottleFromClientY(e.changedTouches[0].clientY); } }, { passive: false });
+      throttleTrack.addEventListener('touchmove', (e) => { if (!state.isLayoutEditing) { e.preventDefault(); for (const t of e.changedTouches) if (throttleTouchIds.has(t.identifier)) updateThrottleFromClientY(t.clientY); } }, { passive: false });
+      const releaseThrottleTouches = (e) => { for (const t of e.changedTouches) throttleTouchIds.delete(t.identifier); };
+      throttleTrack.addEventListener('touchend', releaseThrottleTouches);
+      throttleTrack.addEventListener('touchcancel', releaseThrottleTouches);
+      throttleTrack.addEventListener('mousedown', (e) => { if (!state.isLayoutEditing && !state.autopilot && !state.manualInputRearmRequired) { thrMouseDown = true; updateThrottleFromClientY(e.clientY); } });
       window.addEventListener('mousemove', (e) => { if (thrMouseDown && !state.isLayoutEditing) updateThrottleFromClientY(e.clientY); });
       window.addEventListener('mouseup', () => { thrMouseDown = false; });
 
       document.querySelectorAll('.thr-preset').forEach(btn => {
         btn.addEventListener('click', () => {
-          if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+          if (state.autopilot || state.manualInputRearmRequired || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
           state.throttle = Number(btn.dataset.thr) / 100;
           if (state.onGround && state.brake && state.throttle > 0.05) state.brake = false;
         });
@@ -3944,7 +3993,7 @@
       const bindHoldAction = (id, actionId) => {
         const el = document.getElementById(id);
         const setHold = (active) => {
-          if (state.autopilot || state.isLayoutEditing) return;
+          if (state.autopilot || state.manualInputRearmRequired || state.isLayoutEditing) return;
           const primaryKey = (userKeybinds[actionId] && userKeybinds[actionId][0]) || (actionId === 'yawLeft' ? 'KeyA' : 'KeyD');
           state.keys[primaryKey] = active;
         };
@@ -4013,7 +4062,7 @@
       }
 
       function openMenuModal() {
-        state.isPaused = true;
+        state.isPaused = !state.autopilot;
         document.getElementById('mainMenuModal').classList.remove('hidden');
         const resumeBtn = document.getElementById('btnResumeFlight');
         if (state.phase === 'FLIGHT' || state.phase === 'BOARDING') resumeBtn.classList.remove('hidden');
@@ -4030,6 +4079,7 @@
 
       document.querySelectorAll('.aircraft-card').forEach(card => {
         card.addEventListener('click', () => {
+          if (state.phase === 'FLIGHT' && state.autopilot) { showNavToast('自動駕駛控制中：目前機型已鎖定。'); return; }
           state.selectedAircraft = card.dataset.aircraft;
           document.querySelectorAll('.aircraft-card').forEach(c => {
             const active = c.dataset.aircraft === state.selectedAircraft;
@@ -4042,9 +4092,9 @@
       });
 
       const GAMEPAD_BUTTON_ACTIONS = [
+        { id: 'toggleAp', run: toggleAutopilot },
         { id: 'toggleFlaps', run: cycleFlaps },
         { id: 'toggleGear', run: toggleGear },
-        { id: 'toggleAp', run: toggleAutopilot },
         { id: 'cycleView', run: cycleCameraView }
       ];
       function getConnectedGamepads() {
@@ -4054,6 +4104,30 @@
       function getActiveGamepad(pads = getConnectedGamepads()) {
         if (gamepadSettings.deviceIndex >= 0) return pads.find(pad => pad.index === gamepadSettings.deviceIndex) || null;
         return pads[0] || null;
+      }
+      function manualFlightInputsAreNeutral() {
+        const flightActions = new Set(KEY_ACTION_DEFS.map(def => def.id).filter(id => !['toggleAp', 'cycleView', 'toggleMenu'].includes(id)));
+        for (const [code, down] of Object.entries(state.physicalKeysDown)) {
+          if (down && KEY_ACTION_DEFS.some(def => flightActions.has(def.id) && (userKeybinds[def.id] || def.defaults).includes(code))) return false;
+        }
+        if (Object.entries(state.keys).some(([code, down]) => down && KEY_ACTION_DEFS.some(def => flightActions.has(def.id) && (userKeybinds[def.id] || def.defaults).includes(code)))) return false;
+        if (Math.abs(state.joyX) > 0.06 || Math.abs(state.joyY) > 0.06 || Math.abs(state.mouseNormX) > 0.06 || Math.abs(state.mouseNormY) > 0.06) return false;
+        if (joyTouchId !== null || joyMouseDown || throttleTouchIds.size > 0 || thrMouseDown) return false;
+        const activePad = state.controlMode === 'gamepad' ? getActiveGamepad() : null;
+        for (const pad of (activePad ? [activePad] : [])) {
+          for (const role of ['roll', 'pitch', 'yaw']) if (Math.abs(GamepadControls.readAxis(pad, gamepadSettings, role)) > 0.08) return false;
+          const throttle = GamepadControls.readThrottle(pad, gamepadSettings);
+          if (throttle !== null && Math.abs(throttle - state.throttle) > 0.08) return false;
+          const brake = GamepadControls.readBrake(pad, gamepadSettings);
+          if (brake !== null && (brake >= 0.55) !== !!state.brake) return false;
+          for (const action of GAMEPAD_BUTTON_ACTIONS) {
+            if (action.id === 'toggleAp' || action.id === 'cycleView') continue;
+            const index = gamepadSettings.buttons[action.id];
+            const button = index >= 0 ? pad.buttons[index] : null;
+            if (button && (button.pressed || button.value > 0.55)) return false;
+          }
+        }
+        return true;
       }
       function refreshGamepadDiagnostics() {
         const pads = getConnectedGamepads();
@@ -4148,7 +4222,7 @@
           const button = index >= 0 ? pad.buttons[index] : null;
           const down = !!button && (button.pressed || button.value > 0.55);
           if (down && !state.gamepadButtonsDown[action.id] && state.phase === 'FLIGHT' && !state.isLayoutEditing) {
-            if (!state.autopilot || action.id === 'toggleAp') { SoundEngine.init(); action.run(); }
+            if ((!state.autopilot && !state.manualInputRearmRequired) || action.id === 'toggleAp' || action.id === 'cycleView') { SoundEngine.init(); action.run(); }
           }
           state.gamepadButtonsDown[action.id] = down;
         }
@@ -4195,17 +4269,23 @@
         if (!panel.classList.contains('hidden')) refreshGamepadDeviceOptions();
       });
 
-      document.getElementById('selDep').addEventListener('change', (e) => { state.depCode = e.target.value; refreshRouteSummary(); });
-      document.getElementById('selArr').addEventListener('change', (e) => { state.arrCode = e.target.value; refreshRouteSummary(); });
+      document.getElementById('selDep').addEventListener('change', (e) => {
+        if (state.phase === 'FLIGHT' && state.autopilot) { e.target.value = state.depCode; showNavToast('自動駕駛控制中：航線設定已鎖定。'); return; }
+        state.depCode = e.target.value; refreshRouteSummary();
+      });
+      document.getElementById('selArr').addEventListener('change', (e) => {
+        if (state.phase === 'FLIGHT' && state.autopilot) { e.target.value = state.arrCode; showNavToast('自動駕駛控制中：航線設定已鎖定。'); return; }
+        state.arrCode = e.target.value; refreshRouteSummary();
+      });
       updateWindControlsUI();
-      document.getElementById('btnQuickTakeoff').addEventListener('click', beginTakeoffRunDirectly);
-      document.getElementById('btnStartMission').addEventListener('click', startMissionWithBoarding);
-      document.getElementById('btnTaxiStart').addEventListener('click', startTaxiwayPractice);
+      document.getElementById('btnQuickTakeoff').addEventListener('click', () => { if (!state.autopilot) beginTakeoffRunDirectly(); });
+      document.getElementById('btnStartMission').addEventListener('click', () => { if (!state.autopilot) startMissionWithBoarding(); });
+      document.getElementById('btnTaxiStart').addEventListener('click', () => { if (!state.autopilot) startTaxiwayPractice(); });
       document.getElementById('btnResumeFlight').addEventListener('click', () => { SoundEngine.init(); closeMenuModal(); });
       document.getElementById('btnSkipBoarding').addEventListener('click', () => { SoundEngine.init(); finishBoardingAndReadyForTakeoff(); });
       document.getElementById('btnOpenMenu').addEventListener('click', () => { if (!state.isLayoutEditing) openMenuModal(); });
       document.getElementById('btnResNext').addEventListener('click', () => { document.getElementById('resultModal').classList.add('hidden'); openMenuModal(); });
-      document.getElementById('btnSimSpeed').addEventListener('click', () => { if (!state.isLayoutEditing) cycleSimSpeed(); });
+      document.getElementById('btnSimSpeed').addEventListener('click', () => { if (!state.isLayoutEditing && !state.autopilot) cycleSimSpeed(); });
       document.getElementById('btnAutopilot').addEventListener('click', () => { if (!state.isLayoutEditing) toggleAutopilot(); });
       document.getElementById('btnCameraView').addEventListener('click', () => { if (!state.isLayoutEditing) cycleCameraView(); });
 
@@ -4263,6 +4343,7 @@
       function startAutoLand() {
         if (state.phase !== 'FLIGHT') { showNavToast('請先進入飛行任務，再啟動自動降落'); return; }
         if (state.onGround) { showNavToast('目前飛機在地面，請起飛後再啟動自動降落'); return; }
+        if (state.autopilot) { showNavToast('自動駕駛已接管飛機；目前不接受玩家飛行模式指令。'); return; }
         const landingAirport = getAirport(state.arrCode);
         const baseRunwayRad = landingAirport.rwyHeading * Math.PI / 180;
         const baseRunwayX = Math.sin(baseRunwayRad), baseRunwayZ = -Math.cos(baseRunwayRad);
@@ -4270,7 +4351,7 @@
         // 選擇飛機所在一側對應的跑道方向；同一條跑道可由兩端進場，避免從跑道背面繞圈。
         state.autoLandRunwayReverse = alongRunwayFromAirport > 0;
         state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
-        state.keys = {}; state.joyX = 0; state.joyY = 0; state.mouseNormX = 0; state.mouseNormY = 0; state.rudder = 0; state.autoLandRequested = true; state.atcCleared = true;
+        clearManualFlightInputState(false); state.autoLandRequested = true; state.atcCleared = true;
         state.apPhase = 'ALIGN'; state.autoLandCaptured = false; state.autoLandFinalCaptured = false; state.atcPhaseAnnounced=''; state.atcApproachAreaAnnounced=false;
         state.pendingLandingResult = false; state.lastTouchdownVs = 0;
         state.simSpeed = 1; state.speedOptionIndex = 0;
