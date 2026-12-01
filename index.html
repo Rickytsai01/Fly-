@@ -827,15 +827,25 @@
       }
 
       const AIRPORTS = [
-        // One published primary runway axis is represented at each airport.
+        // Published runway axes are modeled for each airport; Taoyuan includes both parallel runways.
         // Length/width are published meters converted to the simulator's 10 m/world-unit scale.
-        { code: 'TPE', name: '桃園國際機場', en: 'Taoyuan Intl', x: 0 * M_TO_WORLD, z: 0 * M_TO_WORLD, rwyHeading: 49.08, rwyLen: 3660 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, landmark: 'tpe' },
+        { code: 'TPE', name: '桃園國際機場', en: 'Taoyuan Intl', x: 0 * M_TO_WORLD, z: 0 * M_TO_WORLD, rwyHeading: 49.08, rwyLen: 3660 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, rwyCenterOffsetX: -252.9 * M_TO_WORLD, rwyCenterOffsetZ: -380.5 * M_TO_WORLD, parallelRunway: { designation: '05R/23L', heading: 49.07, length: 3800 * M_TO_WORLD, width: 60 * M_TO_WORLD, centerX: 594.7 * M_TO_WORLD, centerZ: 882.7 * M_TO_WORLD, localX: 1509 * M_TO_WORLD, localZ: 187 * M_TO_WORLD }, landmark: 'tpe' },
         { code: 'RMQ', name: '台中清泉崗機場', en: 'Taichung Cingcyuangang', x: -38000 * M_TO_WORLD, z: 48000 * M_TO_WORLD, rwyHeading: 176.69, rwyLen: 3659 * M_TO_WORLD, rwyWidth: 61 * M_TO_WORLD, landmark: 'rmq' },
         { code: 'HUN', name: '花蓮機場', en: 'Hualien Airport', x: 46000 * M_TO_WORLD, z: 44000 * M_TO_WORLD, rwyHeading: 26.32, rwyLen: 2751 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'hun' },
         { code: 'MZG', name: '澎湖馬公機場', en: 'Penghu Magong Airport', x: -92000 * M_TO_WORLD, z: 62000 * M_TO_WORLD, rwyHeading: 18.22, rwyLen: 3000 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'mzg' },
         { code: 'TTT', name: '台東豐年機場', en: 'Taitung Fongnian', x: 34000 * M_TO_WORLD, z: 108000 * M_TO_WORLD, rwyHeading: 38.64, rwyLen: 2438 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'ttt' },
         { code: 'KHH', name: '高雄國際機場', en: 'Kaohsiung Intl', x: -48000 * M_TO_WORLD, z: 132000 * M_TO_WORLD, rwyHeading: 91.90, rwyLen: 3150 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, landmark: 'khh' }
       ];
+
+      function getAirportRunwaySet(ap) {
+        const primary = { ...ap, x: ap.x + (ap.rwyCenterOffsetX || 0), z: ap.z + (ap.rwyCenterOffsetZ || 0) };
+        const runways = [primary];
+        if (ap.parallelRunway) {
+          const rwy = ap.parallelRunway;
+          runways.push({ ...ap, designation: rwy.designation, x: ap.x + rwy.centerX, z: ap.z + rwy.centerZ, rwyHeading: rwy.heading, rwyLen: rwy.length, rwyWidth: rwy.width });
+        }
+        return runways;
+      }
 
       const AIRCRAFT_SPECS = {
         prop: {
@@ -1337,7 +1347,7 @@
 
       function buildAirport(ap) {
         const group = new THREE.Group();
-        group.position.set(ap.x, (ap.groundY || 0) + 0.04, ap.z);
+        group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0) + 0.04, ap.z + (ap.rwyCenterOffsetZ || 0));
         group.rotation.y = -ap.rwyHeading * Math.PI / 180;
         const taxiwayWidth = Math.max(2.4, ap.rwyWidth * 0.44);
         const taxiwayOffset = ap.rwyWidth * 0.5 + 5;
@@ -1417,6 +1427,31 @@
           });
         }
 
+        if (ap.parallelRunway) {
+          // RCTP RWY 05R/23L centerline offset derived from CAA published thresholds.
+          const parallel = new THREE.Group();
+          parallel.position.set(ap.parallelRunway.localX, 0, ap.parallelRunway.localZ);
+          const parallelSurface = new THREE.Mesh(new THREE.PlaneGeometry(ap.parallelRunway.width, ap.parallelRunway.length), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
+          parallelSurface.rotation.x = -Math.PI / 2; parallelSurface.position.y = 0.03; parallelSurface.receiveShadow = true; parallel.add(parallelSurface);
+          for (let z = -ap.parallelRunway.length / 2 + 24; z < ap.parallelRunway.length / 2 - 24; z += 6) {
+            const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 3), stripeMat); dash.rotation.x = -Math.PI / 2; dash.position.set(0, 0.05, z); parallel.add(dash);
+          }
+          const parallelThresholdCount = Math.max(8, Math.round(ap.parallelRunway.width / 0.5));
+          const parallelThresholdStep = ap.parallelRunway.width / (parallelThresholdCount + 1);
+          [-1, 1].forEach(dir => {
+            for (let i = 1; i <= parallelThresholdCount; i++) {
+              const x = (i - (parallelThresholdCount + 1) / 2) * parallelThresholdStep;
+              const th = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 1.2), stripeMat); th.rotation.x = -Math.PI / 2;
+              th.position.set(x, 0.05, dir * (ap.parallelRunway.length / 2 - 1.2)); parallel.add(th);
+            }
+          });
+          for (let z = -ap.parallelRunway.length / 2; z <= ap.parallelRunway.length / 2; z += 8) {
+            [-ap.parallelRunway.width / 2 - 0.45, ap.parallelRunway.width / 2 + 0.45].forEach(lx => {
+              const light = new THREE.Mesh(edgeLightGeo, edgeLightMat); light.position.set(lx, 0.08, z); parallel.add(light);
+            });
+          }
+          group.add(parallel);
+        }
         const term = new THREE.Mesh(new THREE.BoxGeometry(8, 2.2, 36), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 }));
         term.position.set(taxiwayOffset + 2, 1.1, 0);
         term.castShadow = true;
@@ -2141,7 +2176,9 @@
         const dirX = Math.sin(hdgRad);
         const dirZ = -Math.cos(hdgRad);
 
-        state.pos.set(ap.x + dirX * startOffset, (ap.groundY || 0) + spec.eyeHeight, ap.z + dirZ * startOffset);
+        const runwayCenterX = ap.x + (ap.rwyCenterOffsetX || 0);
+        const runwayCenterZ = ap.z + (ap.rwyCenterOffsetZ || 0);
+        state.pos.set(runwayCenterX + dirX * startOffset, (ap.groundY || 0) + spec.eyeHeight, runwayCenterZ + dirZ * startOffset);
         state.heading = hdgRad; state.pitch = 0; state.roll = 0; state.speed = 0; state.vsFpm = 0; state.verticalSpeedMs = 0; state.flaps = 0; state.stallWarning = false;
         state.throttle = 0; state.rudder = 0; state.brake = false; state.gearDown = true; state.gearAnim = 1.0; state.touchdownStage = 'NONE'; state.touchdownTimer = 0; state.gearCompression = 0;
         state.onGround = true; state.liftoffGraceTimer = 0; state.groundSpeedKts = 0; state.windClockSec = 0;
@@ -2171,7 +2208,7 @@
         const localZ = ap.rwyLen * 0.2;
         const localXWorld = Math.cos(heading) * taxiwayOffset - Math.sin(heading) * localZ;
         const localZWorld = Math.sin(heading) * taxiwayOffset + Math.cos(heading) * localZ;
-        state.pos.set(ap.x + localXWorld, (ap.groundY || 0) + AIRCRAFT_SPECS[state.selectedAircraft].eyeHeight, ap.z + localZWorld);
+        state.pos.set(ap.x + (ap.rwyCenterOffsetX || 0) + localXWorld, (ap.groundY || 0) + AIRCRAFT_SPECS[state.selectedAircraft].eyeHeight, ap.z + (ap.rwyCenterOffsetZ || 0) + localZWorld);
         state.heading = (heading + Math.PI) % (Math.PI * 2);
         worldPlaneGroup.position.set(state.pos.x, (ap.groundY || 0) + 0.05, state.pos.z);
         worldPlaneGroup.rotation.set(0, -state.heading, 0);
@@ -2499,7 +2536,7 @@
         if (isActionPressed('yawLeft')) yawInput -= 0.85;
         if (isActionPressed('yawRight')) yawInput += 0.85;
 
-        if (!state.unpoweredDive && state.fuelPct > 0) {
+        if (!state.autopilot && !state.unpoweredDive && state.fuelPct > 0) {
           if (isActionPressed('throttleUp')) {
             state.throttle = Math.min(1.0, state.throttle + 0.55 * dt);
             if (state.onGround && state.brake && state.throttle > 0.1) state.brake = false;
@@ -2527,13 +2564,13 @@
             inputPitch += (state.invertY ? -pitchAxis : pitchAxis) * 1.15;
             yawInput += GamepadControls.readAxis(gp, gamepadSettings, 'yaw');
             const throttleInput = GamepadControls.readThrottle(gp, gamepadSettings);
-            if (!state.unpoweredDive && state.fuelPct > 0 && throttleInput !== null) state.throttle = throttleInput;
+            if (!state.autopilot && !state.unpoweredDive && state.fuelPct > 0 && throttleInput !== null) state.throttle = throttleInput;
             const brakeInput = GamepadControls.readBrake(gp, gamepadSettings);
-            if (brakeInput !== null) state.brake = brakeInput >= 0.55;
+            if (!state.autopilot && brakeInput !== null) state.brake = brakeInput >= 0.55;
             processGamepadButtonActions(gp);
           } else {
             state.gamepadButtonsDown = {};
-            if (gamepadSettings.axes.brake >= 0) state.brake = false;
+            if (!state.autopilot && gamepadSettings.axes.brake >= 0) state.brake = false;
           }
         }
 
@@ -2543,6 +2580,7 @@
           inputPitch += (state.invertY ? -state.joyY : state.joyY) * 1.15;
         }
 
+        if (state.autopilot) { inputPitch = 0; rollInput = 0; yawInput = 0; }
         inputPitch = THREE.MathUtils.clamp(inputPitch, -1, 1);
         rollInput = THREE.MathUtils.clamp(rollInput, -1, 1);
         yawInput = THREE.MathUtils.clamp(yawInput, -1, 1);
@@ -2685,8 +2723,9 @@
           const rwyHdgRad = getAutoLandRunwayHeading(arrAp) * Math.PI / 180;
           const rwyDirX = Math.sin(rwyHdgRad);
           const rwyDirZ = -Math.cos(rwyHdgRad);
-          const thresholdX = arrAp.x - rwyDirX * (arrAp.rwyLen * 0.42);
-          const thresholdZ = arrAp.z - rwyDirZ * (arrAp.rwyLen * 0.42);
+          const approachRunway = getAirportRunwaySet(arrAp)[0];
+          const thresholdX = approachRunway.x - rwyDirX * (arrAp.rwyLen * 0.42);
+          const thresholdZ = approachRunway.z - rwyDirZ * (arrAp.rwyLen * 0.42);
           const distToThresholdM = Math.hypot(thresholdX - state.pos.x, thresholdZ - state.pos.z) * WORLD_TO_M;
           // 固定進場定位點（IAF）：跑道入口前 8 km。先飛向定位點，再截獲最後進場，
           // 避免直接追逐跑道入口附近的移動目標點而在跑道旁繞圈。
@@ -2732,6 +2771,8 @@
           else if (altM < cruiseAltM - 35) state.apPhase = 'CLIMB';
           else state.apPhase = 'CRZ';
 
+          if (state.onGround && spec.retractableGear) state.gearDown = true;
+          else if (!state.onGround && state.apPhase !== 'ROLLOUT') state.brake = false;
           const managedFlaps = ['TOGA', 'INITIAL_CLIMB', 'ALIGN', 'APP', 'FLARE'].includes(state.apPhase) ? 0.75 : 0;
           state.flaps += (managedFlaps - state.flaps) * smoothRate(2.8);
           if (state.fuelPct <= 0) {
@@ -3203,13 +3244,15 @@
       }
 
       function checkIfOnRunway(px, pz) {
-        for (const ap of AIRPORTS) {
-          const dx = px - ap.x;
-          const dz = pz - ap.z;
-          const rad = ap.rwyHeading * Math.PI / 180;
-          const along = dx * Math.sin(rad) - dz * Math.cos(rad);
-          const cross = dx * Math.cos(rad) + dz * Math.sin(rad);
-          if (Math.abs(along) <= ap.rwyLen * 0.62 && Math.abs(cross) <= ap.rwyWidth * 1.45) return ap;
+        for (const airport of AIRPORTS) {
+          for (const runway of getAirportRunwaySet(airport)) {
+            const dx = px - runway.x;
+            const dz = pz - runway.z;
+            const rad = runway.rwyHeading * Math.PI / 180;
+            const along = dx * Math.sin(rad) - dz * Math.cos(rad);
+            const cross = dx * Math.cos(rad) + dz * Math.sin(rad);
+            if (Math.abs(along) <= runway.rwyLen * 0.62 && Math.abs(cross) <= runway.rwyWidth * 1.45) return runway;
+          }
         }
         return null;
       }
@@ -3289,7 +3332,9 @@
 
         if (state.autopilot) {
           apPhaseEl.classList.remove('hidden');
-          apPhaseEl.textContent = `AP:${state.apTerrainStatus === 'AVOID' ? '繞避地形' : state.apPhase}`;
+          const apStatusPhase = state.apTerrainStatus === 'AVOID' ? '繞避地形' : state.apPhase;
+          apPhaseEl.textContent = 'AP:' + apStatusPhase + ' 電腦接管 ' + state.arrCode + '/' + state.cruiseAltM.toLocaleString() + 'm';
+          apPhaseEl.title = '電腦獨占飛行控制；目標航點 ' + state.arrCode + '，目標高度 ' + state.cruiseAltM.toLocaleString() + ' m。高度、速度及航向見飛行儀表。按 AP 按鈕或專用 AP 鍵解除。';
         } else {
           apPhaseEl.classList.add('hidden');
         }
@@ -3400,6 +3445,7 @@
       }
 
       function toggleGear() {
+        if (state.autopilot) return;
         const spec = AIRCRAFT_SPECS[state.selectedAircraft];
         if (!spec.retractableGear) { SoundEngine.playTone(220, 0.16, 'square', 0.18); return; }
         state.gearDown = !state.gearDown;
@@ -3407,11 +3453,13 @@
       }
 
       function toggleBrake() {
+        if (state.autopilot) return;
         state.brake = !state.brake;
         SoundEngine.playTone(state.brake ? 280 : 420, 0.12, 'sine', 0.18);
       }
 
       function cycleFlaps() {
+        if (state.autopilot) return;
         const detents = [0, 0.33, 0.66, 1];
         const nearest = detents.reduce((best, value, index) => Math.abs(value - state.flaps) < Math.abs(detents[best] - state.flaps) ? index : best, 0);
         state.flaps = detents[(nearest + 1) % detents.length];
@@ -3438,6 +3486,7 @@
           return;
         }
         state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
+        state.keys = {}; state.joyX = 0; state.joyY = 0; state.mouseNormX = 0; state.mouseNormY = 0; state.rudder = 0;
         if (state.onGround) {
           state.apDeparturePlanInitialized = false; state.apDepartureBlocked = false;
           state.apDepartureTerrainTimer = 0; state.apDepartureHeading = 0; state.apDepartureRunwayHeading = 0;
@@ -3450,16 +3499,18 @@
             state.unpoweredDive = false;
             state.diveRecoveryHold = 0;
             state.diveTimer = 0;
-            if (state.fuelPct > 0 && state.throttle <= 0.05) state.throttle = 0.78;
+
           }
           btn.className = 'btn-sim px-2 py-1 rounded-lg bg-sky-500 text-slate-950 border border-sky-300 font-black cursor-pointer';
           btn.textContent = '🤖 AP 開';
+          btn.title = '自動駕駛已啟用，電腦接管飛行控制；按此或使用專用 AP 鍵解除';
           const arr = getAirport(state.arrCode);
           showNavToast(`🤖 阻尼定高自動駕駛已啟動 (巡航 ${state.cruiseAltM.toLocaleString()}m)，飛往目的地 ${arr.code} ${arr.name}`);
         } else {
           state.apPhase = 'OFF';
           btn.className = 'btn-sim px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 font-bold text-slate-300 cursor-pointer';
           btn.textContent = '🤖 AP 關';
+          btn.title = '啟用自動駕駛';
           SoundEngine.playApDisconnect();
         }
       }
@@ -3721,7 +3772,7 @@
 
       const hudThrottleBox = document.getElementById('hudThrottleBox');
       hudThrottleBox.addEventListener('click', (e) => {
-        if (state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+        if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
         SoundEngine.init();
         const bar = hudThrottleBox.querySelector('div');
         const rect = bar.getBoundingClientRect();
@@ -3779,6 +3830,12 @@
         state.keys[e.code] = true;
 
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
+        if (e.repeat && isActionPressed('toggleAp')) { state.keys[e.code] = false; return; }
+        if (state.autopilot && state.phase === 'FLIGHT') {
+          if (!wasPressed && isActionPressed('toggleAp')) toggleAutopilot();
+          else state.keys[e.code] = false;
+          return;
+        }
 
         if (state.phase === 'FLIGHT' && !wasPressed) {
           SoundEngine.init();
@@ -3811,6 +3868,7 @@
       let joyMouseDown = false;
 
       function updateJoyFromClient(clientX, clientY) {
+        if (state.autopilot) { state.joyX = 0; state.joyY = 0; return; }
         const rect = joyZone.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -3863,7 +3921,7 @@
       const throttleTrack = document.getElementById('throttleTrack');
       let thrMouseDown = false;
       function updateThrottleFromClientY(clientY) {
-        if (state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+        if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
         const rect = throttleTrack.getBoundingClientRect();
         const ratio = 1 - THREE.MathUtils.clamp((clientY - rect.top) / rect.height, 0, 1);
         state.throttle = ratio;
@@ -3877,7 +3935,7 @@
 
       document.querySelectorAll('.thr-preset').forEach(btn => {
         btn.addEventListener('click', () => {
-          if (state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+          if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
           state.throttle = Number(btn.dataset.thr) / 100;
           if (state.onGround && state.brake && state.throttle > 0.05) state.brake = false;
         });
@@ -3886,7 +3944,7 @@
       const bindHoldAction = (id, actionId) => {
         const el = document.getElementById(id);
         const setHold = (active) => {
-          if (state.isLayoutEditing) return;
+          if (state.autopilot || state.isLayoutEditing) return;
           const primaryKey = (userKeybinds[actionId] && userKeybinds[actionId][0]) || (actionId === 'yawLeft' ? 'KeyA' : 'KeyD');
           state.keys[primaryKey] = active;
         };
@@ -3927,7 +3985,7 @@
       });
 
       window.addEventListener('deviceorientation', (e) => {
-        if (!state.gyroEnabled || state.controlMode !== 'mobile' || e.beta === null) return;
+        if (state.autopilot || !state.gyroEnabled || state.controlMode !== 'mobile' || e.beta === null) return;
         if (state.gyroBaseBeta === null) { state.gyroBaseBeta = e.beta; state.gyroBaseGamma = e.gamma; }
         state.joyX = THREE.MathUtils.clamp((e.gamma - state.gyroBaseGamma) / 25, -1, 1);
         state.joyY = THREE.MathUtils.clamp((e.beta - state.gyroBaseBeta) / 25, -1, 1);
@@ -4090,7 +4148,7 @@
           const button = index >= 0 ? pad.buttons[index] : null;
           const down = !!button && (button.pressed || button.value > 0.55);
           if (down && !state.gamepadButtonsDown[action.id] && state.phase === 'FLIGHT' && !state.isLayoutEditing) {
-            SoundEngine.init(); action.run();
+            if (!state.autopilot || action.id === 'toggleAp') { SoundEngine.init(); action.run(); }
           }
           state.gamepadButtonsDown[action.id] = down;
         }
@@ -4211,7 +4269,8 @@
         const alongRunwayFromAirport = (state.pos.x - landingAirport.x) * baseRunwayX + (state.pos.z - landingAirport.z) * baseRunwayZ;
         // 選擇飛機所在一側對應的跑道方向；同一條跑道可由兩端進場，避免從跑道背面繞圈。
         state.autoLandRunwayReverse = alongRunwayFromAirport > 0;
-        state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false; state.autoLandRequested = true; state.atcCleared = true;
+        state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
+        state.keys = {}; state.joyX = 0; state.joyY = 0; state.mouseNormX = 0; state.mouseNormY = 0; state.rudder = 0; state.autoLandRequested = true; state.atcCleared = true;
         state.apPhase = 'ALIGN'; state.autoLandCaptured = false; state.autoLandFinalCaptured = false; state.atcPhaseAnnounced=''; state.atcApproachAreaAnnounced=false;
         state.pendingLandingResult = false; state.lastTouchdownVs = 0;
         state.simSpeed = 1; state.speedOptionIndex = 0;
@@ -4896,7 +4955,8 @@
         // Stagger requests to avoid a burst against the public map service.
         configs.forEach((cfg,index)=>{
           const ap=AIRPORTS.find(a=>a.code===cfg.code);if(!ap||!Array.isArray(cfg.bbox))return;
-          const url=makeNlsCGetMapUrl('PHOTO2',cfg.bbox,1024,1024,'image/jpeg');
+          const imageSize=cfg.code==='TPE'?1536:1024; // Give Taoyuan the highest existing orthophoto detail without raising every patch cost.
+          const url=makeNlsCGetMapUrl('PHOTO2',cfg.bbox,imageSize,imageSize,'image/jpeg');
           window.setTimeout(()=>loadNlscTexture(url).then(tex=>buildAirportOrthoMesh(data,ap,tex)).catch(err=>console.warn(`NLSC orthophoto ${cfg.code} unavailable`,err)),index*650);
         });
       }
