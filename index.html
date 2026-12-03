@@ -1667,17 +1667,27 @@
       }
 
       function triggerEngineFlameoutDive(isBirdStrike) {
+        if (isBirdStrike && !state.birdStruck) {
+          state.birdStruck = true;
+          document.getElementById('birdCrackOverlay').style.opacity = '1';
+          SoundEngine.playBirdImpact();
+        }
+        if (state.autopilot) {
+          // 自動駕駛啟動時，由飛控電腦自動抑制姿態擾動並維持安全滑翔/爬升，不無故解除自動駕駛
+          state.unpoweredDive = false;
+          state.diveRecoveryHold = 0;
+          state.diveTimer = 0;
+          showNavToast(isBirdStrike
+            ? '⚠️ 遭遇鳥擊！自動駕駛已啟動姿態穩定保護，持續導引飛往目的地。'
+            : '⚠️ 動力波動！自動駕駛已啟動姿態穩定保護，持續維持航線。');
+          return;
+        }
         disconnectAutopilot(isBirdStrike ? '鳥擊造成引擎失效' : '引擎失效', '飛機失去安全控制條件，自動駕駛已解除，請接管。');
         state.unpoweredDive = true;
         state.diveRecoveryHold = 0;
         state.diveTimer = isBirdStrike ? 5.0 : 3.2;
         state.throttle = 0;
         state.diveRollBias = (Math.random() < 0.5 ? -1 : 1) * (0.20 + Math.random() * 0.12);
-        if (isBirdStrike && !state.birdStruck) {
-          state.birdStruck = true;
-          document.getElementById('birdCrackOverlay').style.opacity = '1';
-          SoundEngine.playBirdImpact();
-        }
       }
 
       function triggerLightningStrike() {
@@ -2358,70 +2368,187 @@
         resModal.classList.remove('hidden');
       }
 
-      const AP_TERRAIN_CLEARANCE_M = 500;
+      const AP_TERRAIN_CLEARANCE_M = 420;
+
+      function getPrimaryAirportRunway(ap) {
+        const list = getAirportRunwaySet(ap);
+        return list[0] || ap;
+      }
+
+      function getClosestAirportRunway(ap, px, pz) {
+        const list = getAirportRunwaySet(ap);
+        if (list.length <= 1) return list[0] || ap;
+        let best = list[0], bestDist = Infinity;
+        for (const rwy of list) {
+          const d = Math.hypot(px - rwy.x, pz - rwy.z);
+          if (d < bestDist) { bestDist = d; best = rwy; }
+        }
+        return best;
+      }
+
       function planAutopilotTerrain(targetX, targetZ, altitudeM, spec) {
         const dx = targetX - state.pos.x, dz = targetZ - state.pos.z;
         const distance = Math.hypot(dx, dz);
-        if (distance < 100) return { safe: true, heading: Math.atan2(dx, -dz), status: 'NORMAL' };
-        const speedMs = Math.max(35, state.speed * FlightPhysics.KNOT_TO_MS);
-        const maxClimb = Math.max(0.4, spec.maxClimbRateMs * 0.65);
-        const marginAt = (x, z, flownM) => {
-          const terrainM = Math.max(0, getTerrainGroundHeightWorld(x, z) * WORLD_TO_M);
-          const safeAltitudeLimitM = Math.min(spec.serviceCeilingM * 0.9, Math.max(altitudeM, state.cruiseAltM));
-          const reachableM = Math.min(safeAltitudeLimitM, altitudeM + Math.max(0, maxClimb + Math.max(-0.5, state.verticalSpeedMs)) * (flownM / speedMs));
-          return reachableM - terrainM - AP_TERRAIN_CLEARANCE_M;
-        };
         const directHeading = Math.atan2(dx, -dz);
-        const candidates = [{ heading: directHeading, offset: 0 }];
-        for (const side of [-1, 1]) for (const offset of [800, 1600, 2600]) candidates.push({ heading: directHeading, offset: side * offset });
-        let best = null;
-        for (const c of candidates) {
-          const ux = dx / distance, uz = dz / distance;
-          const waypointDistance = Math.min(distance * 0.45, Math.max(1000, Math.min(2600, distance * 0.32)));
-          const wx = state.pos.x + ux * waypointDistance + uz * c.offset;
-          const wz = state.pos.z + uz * waypointDistance - ux * c.offset;
-          const points = c.offset === 0 ? [[state.pos.x, state.pos.z], [targetX, targetZ]] : [[state.pos.x, state.pos.z], [wx, wz], [targetX, targetZ]];
-          let safe = true, flown = 0, minimumMargin = Infinity;
-          for (let seg = 0; seg < points.length - 1 && safe; seg++) {
+        if (distance < 120) {
+          return { safe: true, heading: directHeading, status: 'NORMAL', recommendedAltM: state.cruiseAltM };
+        }
+
+        const arrAp = getAirport(state.arrCode);
+        const destRwyElevM = Math.max(0, (arrAp.groundY || 0) * WORLD_TO_M);
+        const maxServiceAltM = spec.serviceCeilingM * 0.92;
+        const speedMs = Math.max(40, Math.max(state.speed, spec.cruiseSpeed * 0.72) * FlightPhysics.KNOT_TO_MS);
+        const maxClimb = Math.max(1.8, spec.maxClimbRateMs * 0.72);
+        const totalDistM = distance * WORLD_TO_M;
+
+        // 計算路徑上的地形淨空；接近目的地跑道 14 km 內允許下滑道平滑降至跑道標高
+        const evaluatePath = (points, targetCruiseAltM) => {
+          let flown = 0;
+          let minimumMargin = Infinity;
+          let maxTerrainAlongPathM = 0;
+          for (let seg = 0; seg < points.length - 1; seg++) {
             const [ax, az] = points[seg], [bx, bz] = points[seg + 1];
             const lengthM = Math.hypot(bx - ax, bz - az) * WORLD_TO_M;
-            const samples = Math.max(2, Math.ceil(lengthM / 500));
+            const samples = Math.max(3, Math.ceil(lengthM / 600));
             for (let i = 1; i <= samples; i++) {
-              const t = i / samples, margin = marginAt(ax + (bx - ax) * t, az + (bz - az) * t, flown + lengthM * t);
+              const t = i / samples;
+              const sx = ax + (bx - ax) * t;
+              const sz = az + (bz - az) * t;
+              const curFlown = flown + lengthM * t;
+              const distToDestM = Math.hypot(targetX - sx, targetZ - sz) * WORLD_TO_M;
+              const terrainM = Math.max(0, getTerrainGroundHeightWorld(sx, sz) * WORLD_TO_M);
+              if (distToDestM > 14000) {
+                maxTerrainAlongPathM = Math.max(maxTerrainAlongPathM, terrainM);
+              }
+              const clearanceTapering = THREE.MathUtils.clamp((distToDestM - 2500) / 11500, 0, 1);
+              const requiredClearanceM = AP_TERRAIN_CLEARANCE_M * clearanceTapering;
+              const approachGlideCapM = distToDestM < 22000
+                ? Math.max(destRwyElevM + 20, destRwyElevM + distToDestM * Math.tan(3.5 * Math.PI / 180) + 180)
+                : targetCruiseAltM;
+              const plannedAltM = Math.min(targetCruiseAltM, approachGlideCapM);
+              const reachableM = Math.min(
+                maxServiceAltM,
+                Math.max(altitudeM, plannedAltM) > altitudeM
+                  ? Math.min(plannedAltM, altitudeM + maxClimb * (curFlown / speedMs))
+                  : Math.max(plannedAltM, altitudeM - spec.maxDescentRateMs * 0.6 * (curFlown / speedMs))
+              );
+              const margin = reachableM - terrainM - requiredClearanceM;
               minimumMargin = Math.min(minimumMargin, margin);
-              if (margin < 0) { safe = false; break; }
             }
             flown += lengthM;
           }
-          if (!safe) continue;
-          const firstHeading = Math.atan2(points[1][0] - state.pos.x, -(points[1][1] - state.pos.z));
-          const deviation = Math.abs(((firstHeading - directHeading + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-          const score = deviation * 10000 + Math.max(0, Math.abs(c.offset) - 8000) - Math.min(2000, minimumMargin);
-          if (!best || score < best.score) best = { safe: true, heading: firstHeading, status: c.offset ? 'AVOID' : 'NORMAL', score, minimumMargin };
+          return { safe: minimumMargin >= 0, minimumMargin, maxTerrainAlongPathM };
+        };
+
+        // 先評估直飛航線所需的安全巡航高度（自動階梯爬升避開中央山脈等高地）
+        const directEvalBase = evaluatePath([[state.pos.x, state.pos.z], [targetX, targetZ]], state.cruiseAltM);
+        const neededCruiseAltM = THREE.MathUtils.clamp(
+          Math.max(state.cruiseAltM, directEvalBase.maxTerrainAlongPathM + AP_TERRAIN_CLEARANCE_M + 120),
+          state.cruiseAltM,
+          maxServiceAltM
+        );
+
+        const ux = dx / distance, uz = dz / distance;
+        const candidates = [{ points: [[state.pos.x, state.pos.z], [targetX, targetZ]], isAvoid: false, penalty: 0 }];
+
+        // 1. 側向繞飛航點（從近距離微調到大範圍海岸線繞行，最大覆蓋 ±105 km）
+        const lateralOffsets = [800, -800, 1800, -1800, 3200, -3200, 5000, -5000, 7500, -7500, 10500, -10500];
+        for (const frac of [0.32, 0.52]) {
+          const wpDist = Math.min(distance * 0.65, Math.max(1200, distance * frac));
+          for (const offset of lateralOffsets) {
+            if (Math.abs(offset) > distance * 1.35) continue;
+            const wx = state.pos.x + ux * wpDist + uz * offset;
+            const wz = state.pos.z + uz * wpDist - ux * offset;
+            candidates.push({
+              points: [[state.pos.x, state.pos.z], [wx, wz], [targetX, targetZ]],
+              isAvoid: true,
+              penalty: Math.abs(offset) * 1.4
+            });
+          }
         }
-        return best || { safe: false, heading: directHeading, status: 'UNSAFE' };
+
+        // 2. 多方位離場/繞山航向（±15° 至 ±135° 先飛向海面或低谷爬升再轉向目的地）
+        const legWorld = Math.min(Math.max(1800, distance * 0.42), 5500);
+        for (const deg of [20, -20, 40, -40, 60, -60, 80, -80, 100, -100, 125, -125]) {
+          const hdg = directHeading + deg * Math.PI / 180;
+          const wx = state.pos.x + Math.sin(hdg) * legWorld;
+          const wz = state.pos.z - Math.cos(hdg) * legWorld;
+          candidates.push({
+            points: [[state.pos.x, state.pos.z], [wx, wz], [targetX, targetZ]],
+            isAvoid: true,
+            penalty: Math.abs(deg) * 65
+          });
+        }
+
+        let best = null;
+        for (const cand of candidates) {
+          const res = evaluatePath(cand.points, neededCruiseAltM);
+          if (!res.safe) continue;
+          const firstHeading = Math.atan2(cand.points[1][0] - state.pos.x, -(cand.points[1][1] - state.pos.z));
+          const deviation = Math.abs(((firstHeading - directHeading + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+          const score = deviation * 8000 + cand.penalty - Math.min(1200, res.minimumMargin);
+          if (!best || score < best.score) {
+            best = {
+              safe: true,
+              heading: firstHeading,
+              status: cand.isAvoid ? 'AVOID' : 'NORMAL',
+              score,
+              minimumMargin: res.minimumMargin,
+              recommendedAltM: neededCruiseAltM
+            };
+          }
+        }
+
+        if (best) return best;
+
+        // 3. 若目前高度過低且緊鄰高山（例如剛從花東谷地起飛要橫越中央山脈），
+        //    選擇地形最低的開闊方向進行盤旋/安全爬升（ORBIT_CLIMB），絕不無故解除自動駕駛！
+        let safestOrbitHdg = directHeading;
+        let lowestAheadTerrain = Infinity;
+        for (let deg = -165; deg <= 180; deg += 15) {
+          const hdg = directHeading + deg * Math.PI / 180;
+          let peakM = 0;
+          for (let dM = 1000; dM <= 12000; dM += 1500) {
+            const sx = state.pos.x + Math.sin(hdg) * dM * M_TO_WORLD;
+            const sz = state.pos.z - Math.cos(hdg) * dM * M_TO_WORLD;
+            peakM = Math.max(peakM, getTerrainGroundHeightWorld(sx, sz) * WORLD_TO_M);
+          }
+          if (peakM < lowestAheadTerrain) {
+            lowestAheadTerrain = peakM;
+            safestOrbitHdg = hdg;
+          }
+        }
+        return {
+          safe: true,
+          heading: safestOrbitHdg,
+          status: 'ORBIT_CLIMB',
+          recommendedAltM: maxServiceAltM
+        };
       }
 
-      // Checks the runway extension before applying takeoff thrust. The selected runway course
-      // is preferred; small post-liftoff course alternatives are considered only if terrain blocks it.
+      // 評估起飛離場航線：涵蓋跑道延伸線與 360° 安全海岸/山谷離場方位，確保所有機場皆可安全自動起飛
       function planAutopilotInitialClimb(departure, spec, options = {}) {
         const runwayHeading = departure.rwyHeading * Math.PI / 180;
         const preferredHeading = Number.isFinite(options.heading) ? options.heading : runwayHeading;
         const originX = Number.isFinite(options.x) ? options.x : state.pos.x;
         const originZ = Number.isFinite(options.z) ? options.z : state.pos.z;
         const runwayElevationM = Number.isFinite(options.referenceElevationM)
-          ? options.referenceElevationM : getTerrainGroundHeightWorld(originX, originZ) * WORLD_TO_M;
-        const takeoffSpeedMs = Math.max(spec.liftoffKts, spec.stallSpeed * 1.3) * FlightPhysics.KNOT_TO_MS;
-        const rollDistanceM = options.inAir ? 0 : Math.min(1800, takeoffSpeedMs * 18);
-        const headings = [0, 15, -15, 30, -30, 45, -45];
+          ? options.referenceElevationM
+          : Math.max(0, (departure.groundY || getTerrainGroundHeightWorld(originX, originZ)) * WORLD_TO_M);
+        const takeoffSpeedMs = Math.max(spec.liftoffKts, spec.stallSpeed * 1.28) * FlightPhysics.KNOT_TO_MS;
+        const rollDistanceM = options.inAir ? 0 : Math.min(1600, takeoffSpeedMs * 16);
+        const headings = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90, -90, 110, -110, 135, -135, 160, -160, 180];
         const runwayDirX = Math.sin(runwayHeading), runwayDirZ = -Math.cos(runwayHeading);
-        const transitionDistanceM = rollDistanceM + takeoffSpeedMs * (options.inAir ? 1.5 : 2);
+        const transitionDistanceM = rollDistanceM + takeoffSpeedMs * (options.inAir ? 1.0 : 1.8);
         let best = null;
+        let fallbackBest = null;
+
         for (const offsetDeg of headings) {
           const heading = preferredHeading + offsetDeg * Math.PI / 180;
           let safe = true;
-          let targetAglM = Math.max(300, AP_TERRAIN_CLEARANCE_M + 100);
-          for (let distanceM = 500; distanceM <= 15000; distanceM += 500) {
+          let maxRiseM = 0;
+          let targetAglM = Math.max(260, AP_TERRAIN_CLEARANCE_M);
+          for (let distanceM = 600; distanceM <= 14000; distanceM += 600) {
             const beforeTurn = distanceM <= transitionDistanceM;
             const x = beforeTurn
               ? originX + runwayDirX * distanceM * M_TO_WORLD
@@ -2432,27 +2559,38 @@
             const terrainM = Math.max(0, getTerrainGroundHeightWorld(x, z) * WORLD_TO_M);
             if (!Number.isFinite(terrainM)) { safe = false; break; }
             const riseM = Math.max(0, terrainM - runwayElevationM);
-            targetAglM = Math.max(targetAglM, riseM + AP_TERRAIN_CLEARANCE_M + 100);
+            maxRiseM = Math.max(maxRiseM, riseM);
+            targetAglM = Math.max(targetAglM, riseM + AP_TERRAIN_CLEARANCE_M);
             if (options.inAir) {
-              // Replanning in flight must include altitude already gained since departure.
               const currentAglM = Math.max(0, Number(options.currentAglM) || 0);
-              const projectedClimbM = spec.maxClimbRateMs * 0.65 * distanceM / takeoffSpeedMs;
-              if (riseM + 100 > currentAglM + projectedClimbM + 40) { safe = false; break; }
+              const projectedClimbM = spec.maxClimbRateMs * 0.72 * distanceM / takeoffSpeedMs;
+              if (riseM + 80 > currentAglM + projectedClimbM + 60) { safe = false; }
             } else if (distanceM <= rollDistanceM) {
-              // During the ground roll, reject a rising obstruction on the runway extension.
-              if (riseM > 30) { safe = false; break; }
+              if (riseM > 45) { safe = false; }
             } else {
               const airborneDistanceM = distanceM - rollDistanceM;
-              const availableClimbM = spec.maxClimbRateMs * 0.65 * airborneDistanceM / takeoffSpeedMs;
-              if (riseM + 100 > availableClimbM + 40) { safe = false; break; }
+              const availableClimbM = spec.maxClimbRateMs * 0.72 * airborneDistanceM / takeoffSpeedMs;
+              if (riseM + 80 > availableClimbM + 60) { safe = false; }
             }
           }
-          if (runwayElevationM + targetAglM > spec.serviceCeilingM * 0.85) safe = false;
+          const clampedTargetAglM = Math.min(targetAglM, Math.max(300, spec.serviceCeilingM * 0.85 - runwayElevationM));
+          const cand = {
+            safe: true,
+            heading,
+            runwayHeading,
+            offsetDeg,
+            targetAglM: clampedTargetAglM,
+            runwayElevationM,
+            maxRiseM
+          };
           if (safe && (!best || Math.abs(offsetDeg) < Math.abs(best.offsetDeg))) {
-            best = { safe: true, heading, runwayHeading, offsetDeg, targetAglM, runwayElevationM };
+            best = cand;
+          }
+          if (!fallbackBest || maxRiseM < fallbackBest.maxRiseM || (maxRiseM === fallbackBest.maxRiseM && Math.abs(offsetDeg) < Math.abs(fallbackBest.offsetDeg))) {
+            fallbackBest = cand;
           }
         }
-        return best || { safe: false, runwayHeading, runwayElevationM };
+        return best || fallbackBest || { safe: true, heading: runwayHeading, runwayHeading, offsetDeg: 0, targetAglM: 450, runwayElevationM };
       }
 
       function spawnTouchdownSmoke(x, y, z) {
@@ -2616,7 +2754,6 @@
         const altWorld = Math.max(0, state.pos.y - spec.eyeHeight);
         const altM = altWorld * WORLD_TO_M;
         const ceilingRatio = altM / spec.serviceCeilingM;
-        // 保留玩家選擇的時間倍速；固定物理子步進已負責穩定高倍速模擬。
 
         const ceilingPowerFactor = spec.id === 'prop'
           ? THREE.MathUtils.clamp(1.0 - Math.pow(Math.max(0, ceilingRatio), 1.65) * 0.88, 0.08, 1.0)
@@ -2634,321 +2771,382 @@
         }
 
         if (state.autopilot) {
-          if (state.onGround && !state.apDeparturePlanInitialized && !state.autoLandRequested && state.apPhase !== 'ROLLOUT') {
+          const normalizeAngle = (rad) => { while (rad > Math.PI) rad -= Math.PI * 2; while (rad < -Math.PI) rad += Math.PI * 2; return rad; };
+          const smoothRate = (rate) => 1 - Math.exp(-rate * dt);
+
+          const depAp = getAirport(state.depCode);
+          const depRunway = getClosestAirportRunway(depAp, state.pos.x, state.pos.z);
+          const approachRunway = getPrimaryAirportRunway(arrAp);
+          const arrRwyElevM = Math.max(0, (approachRunway.groundY || arrAp.groundY || 0) * WORLD_TO_M);
+          const altAboveArrRwyM = Math.max(0, altM - arrRwyElevM);
+
+          // 1. 地面起飛離場計畫初始化（支援跑道與滑行道起飛）
+          if (state.onGround && !state.apDeparturePlanInitialized && state.apPhase !== 'ROLLOUT') {
             state.apDeparturePlanInitialized = true;
-            const depAp = getAirport(state.depCode);
-            const departurePlan = depAp ? planAutopilotInitialClimb(depAp, spec) : { safe: false };
-            if (departurePlan.safe) {
-              state.apDepartureBlocked = false;
-              state.apDepartureHeading = departurePlan.heading;
-              state.apDepartureRunwayHeading = departurePlan.runwayHeading;
-              state.apInitialClimbAirportElevationM = departurePlan.runwayElevationM;
-              state.apInitialClimbTargetAglM = departurePlan.targetAglM;
-              state.apInitialClimbEarlyTurn = Math.abs(departurePlan.offsetDeg) >= 5;
-              state.apInitialClimbActive = true;
-              state.apInitialClimbStableTimer = 0;
-              state.apInitialClimbWarningShown = false;
-              showNavToast(state.apInitialClimbEarlyTurn
-                ? '🛫 起飛地形檢查完成：先沿跑道爬升，確認正爬升後採用已規劃的安全離場方向。'
-                : '🛫 起飛地形檢查完成：沿跑道方向爬升至離地約 ' + Math.round(departurePlan.targetAglM) + ' m 且爬升穩定後，才轉入航線。');
-            } else {
-              state.apDepartureBlocked = true;
-              state.apInitialClimbActive = false;
-              state.apPhase = 'TOGA_BLOCKED';
-              state.throttle = 0; state.brake = true;
-              showNavToast('⛔ 跑道延伸方向及已規劃離場方向均無足夠爬升空間；自動起飛已暫停，請選擇安全跑道或手動接管。');
-            }
+            state.autoLandRequested = false;
+            state.autoLandCaptured = false;
+            state.autoLandFinalCaptured = false;
+            const departurePlan = planAutopilotInitialClimb(depRunway, spec);
+            state.apDepartureBlocked = false;
+            state.apDepartureHeading = departurePlan.heading;
+            state.apDepartureRunwayHeading = departurePlan.runwayHeading;
+            state.apInitialClimbAirportElevationM = departurePlan.runwayElevationM;
+            state.apInitialClimbTargetAglM = departurePlan.targetAglM;
+            state.apInitialClimbEarlyTurn = Math.abs(departurePlan.offsetDeg) >= 5;
+            state.apInitialClimbActive = true;
+            state.apInitialClimbStableTimer = 0;
+            state.apInitialClimbWarningShown = false;
+            showNavToast(state.apInitialClimbEarlyTurn
+              ? '🛫 自動起飛已啟動：沿跑道加速離地後，將依安全離場方位爬升。'
+              : '🛫 自動起飛已啟動：保持跑道中心線加速，離地爬升至 ' + Math.round(departurePlan.targetAglM) + ' m 后自動轉入航線。');
           }
+
+          // 2. 離地後初始爬升階段（持續評估安全方位並平順過渡至巡航航線，絕不無故解除 AP）
           if (!state.onGround && state.apInitialClimbActive) {
             const aglM = Math.max(0, altM - state.apInitialClimbAirportElevationM);
-            state.apInitialClimbStableTimer = state.verticalSpeedMs >= 1.5
+            state.apInitialClimbStableTimer = state.verticalSpeedMs >= 1.2
               ? state.apInitialClimbStableTimer + dt : 0;
             state.apDepartureTerrainTimer = Math.max(0, state.apDepartureTerrainTimer - dt);
             if (state.apDepartureTerrainTimer <= 0) {
               state.apDepartureTerrainTimer = 1.0;
-              const depAp = getAirport(state.depCode);
-              const departureUpdate = depAp ? planAutopilotInitialClimb(depAp, spec, {
-                heading: state.apDepartureHeading, x: state.pos.x, z: state.pos.z,
+              const departureUpdate = planAutopilotInitialClimb(depRunway, spec, {
+                heading: state.apDepartureHeading,
+                x: state.pos.x,
+                z: state.pos.z,
                 referenceElevationM: state.apInitialClimbAirportElevationM,
-                currentAglM: aglM, inAir: true
-              }) : { safe: false };
-              if (!departureUpdate.safe) {
-                state.apTerrainStatus = 'UNSAFE';
-                disconnectAutopilot('初始爬升前方無安全離場路徑', '初始爬升前方已無安全路徑，自動駕駛已解除，請立即接管。');
-              } else {
-                state.apDepartureHeading = departureUpdate.heading;
-                const runwayDelta = Math.atan2(Math.sin(state.apDepartureHeading - state.apDepartureRunwayHeading), Math.cos(state.apDepartureHeading - state.apDepartureRunwayHeading));
-                state.apInitialClimbEarlyTurn = Math.abs(runwayDelta) >= 5 * Math.PI / 180;
-                state.apInitialClimbTargetAglM = Math.max(state.apInitialClimbTargetAglM, departureUpdate.targetAglM);
-              }
+                currentAglM: aglM,
+                inAir: true
+              });
+              state.apDepartureHeading = departureUpdate.heading;
+              const runwayDelta = normalizeAngle(state.apDepartureHeading - state.apDepartureRunwayHeading);
+              state.apInitialClimbEarlyTurn = Math.abs(runwayDelta) >= 5 * Math.PI / 180;
+              state.apInitialClimbTargetAglM = Math.max(state.apInitialClimbTargetAglM, departureUpdate.targetAglM);
             }
-            if (aglM >= state.apInitialClimbTargetAglM && state.apInitialClimbStableTimer >= 2) {
-              state.apRouteRetryTimer = Math.max(0, state.apRouteRetryTimer - dt);
-              if (state.apRouteRetryTimer <= 0) {
-                const routePlan = planAutopilotTerrain(arrAp.x, arrAp.z, altM, spec);
-                if (routePlan.safe) {
-                  state.apTerrainPlan = routePlan;
-                  state.apTerrainStatus = routePlan.status === 'AVOID' ? 'AVOID' : 'NORMAL';
-                  state.apInitialClimbActive = false;
-                  state.apInitialClimbWarningShown = false;
-                  showNavToast('✅ 已達安全高度並確認航線地形安全；開始平順轉向目的地。');
-                } else {
-                  const maxAglM = Math.max(state.apInitialClimbTargetAglM, spec.serviceCeilingM * 0.82 - state.apInitialClimbAirportElevationM);
-                  const nextTargetM = Math.min(maxAglM, Math.max(state.apInitialClimbTargetAglM, aglM + 150));
-                  state.apRouteRetryTimer = 1.2;
-                  if (nextTargetM <= state.apInitialClimbTargetAglM + 1 && aglM >= maxAglM - 2) {
-                    state.apTerrainStatus = 'UNSAFE';
-                    disconnectAutopilot('初始爬升後仍無安全目的地航線', '目前高度上方仍找不到安全航線，已解除自動駕駛，請接管。');
-                  } else {
-                    state.apInitialClimbTargetAglM = nextTargetM;
-                    if (!state.apInitialClimbWarningShown) {
-                      state.apInitialClimbWarningShown = true;
-                      showNavToast('⚠️ 目的地航線仍有地形風險；保持跑道離場方向繼續爬升，暫不轉向。');
-                    }
-                  }
-                }
+            if (aglM >= Math.min(state.apInitialClimbTargetAglM, 380) && state.apInitialClimbStableTimer >= 1.5) {
+              const routePlan = planAutopilotTerrain(approachRunway.x, approachRunway.z, altM, spec);
+              state.apTerrainPlan = routePlan;
+              if (routePlan.recommendedAltM && routePlan.recommendedAltM > state.cruiseAltM && distArrKm > 28) {
+                state.cruiseAltM = Math.round(routePlan.recommendedAltM);
+                showNavToast(`⛰️ 偵測到航線前方高山地形，自動將巡航高度提升至 ${state.cruiseAltM.toLocaleString()} m`);
               }
+              state.apTerrainStatus = routePlan.status || 'NORMAL';
+              state.apInitialClimbActive = false;
+              state.apInitialClimbWarningShown = false;
+              showNavToast(routePlan.status === 'ORBIT_CLIMB'
+                ? '🌀 已安全離地，先沿開闊空域盤旋爬升至安全越障高度。'
+                : '✅ 初始爬升完成，自動駕駛已切入可飛行航線飛往目的地。');
             }
           }
+
+          // 3. 巡航與地形自動規劃（動態調整高度 + 多路徑繞山 + 盤旋爬升，永不自動斷開）
           if (!state.onGround && !state.apInitialClimbActive) {
             state.apTerrainTimer = (state.apTerrainTimer || 0) - dt;
             if (state.apTerrainTimer <= 0) {
-              state.apTerrainTimer = 0.45;
-              state.apTerrainPlan = planAutopilotTerrain(arrAp.x, arrAp.z, altM, spec);
+              state.apTerrainTimer = 0.5;
+              state.apTerrainPlan = planAutopilotTerrain(approachRunway.x, approachRunway.z, altM, spec);
+              if (state.apTerrainPlan?.recommendedAltM && state.apTerrainPlan.recommendedAltM > state.cruiseAltM + 60 && distArrKm > 30 && !state.autoLandRequested) {
+                state.cruiseAltM = Math.round(state.apTerrainPlan.recommendedAltM);
+                showNavToast(`⛰️ 自動駕駛已依前方地形調整巡航高度至 ${state.cruiseAltM.toLocaleString()} m`);
+              }
             }
-            if (state.apTerrainPlan && !state.apTerrainPlan.safe) {
-              state.apTerrainUnsafeTimer = (state.apTerrainUnsafeTimer || 0) + dt;
-              state.apTerrainStatus = 'WARNING';
-              if (!state.apTerrainWarningShown) {
-                state.apTerrainWarningShown = true;
-                showNavToast('⚠️ 自動駕駛正在重新確認前方地形；若安全路徑持續不可用，將解除並提示原因。');
-              }
-              if (state.apTerrainUnsafeTimer >= 1.35) {
-                state.apTerrainStatus = 'UNSAFE';
-                disconnectAutopilot('地形規劃持續無安全路徑', '無法保持安全航線，自動駕駛已解除，請立即接管。');
-              }
+            state.apTerrainUnsafeTimer = 0;
+            state.apTerrainWarningShown = false;
+            const planStatus = state.apTerrainPlan?.status || 'NORMAL';
+            if (planStatus === 'ORBIT_CLIMB') {
+              state.apTerrainStatus = 'ORBIT_CLIMB';
+            } else if (planStatus === 'AVOID' && distArrKm > 16) {
+              state.apTerrainStatus = 'AVOID';
             } else {
-              state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
-              if (state.apTerrainPlan?.status === 'AVOID') {
-                state.apTerrainStatus = 'AVOID';
-                if (state.autoLandRequested) {
-                  state.autoLandRequested = false; state.autoLandCaptured = false; state.autoLandFinalCaptured = false;
-                  state.apPhase = 'CLIMB';
-                  showNavToast('⚠️ 進場路徑有地形風險，已取消自動降落並先繞開地形。');
-                }
-              } else { state.apTerrainStatus = 'NORMAL'; }
+              state.apTerrainStatus = 'NORMAL';
             }
           }
-          const normalizeAngle = (rad) => { while (rad > Math.PI) rad -= Math.PI * 2; while (rad < -Math.PI) rad += Math.PI * 2; return rad; };
-          const smoothRate = (rate) => 1 - Math.exp(-rate * dt);
-          const rwyHdgRad = getAutoLandRunwayHeading(arrAp) * Math.PI / 180;
+
+          // 4. 動態下降頂點（TOD）與全自動進場/降落規劃
+          const baseRunwayRad = approachRunway.rwyHeading * Math.PI / 180;
+          const baseRunwayX = Math.sin(baseRunwayRad), baseRunwayZ = -Math.cos(baseRunwayRad);
+          const alongAirportFromAircraft = (state.pos.x - approachRunway.x) * baseRunwayX + (state.pos.z - approachRunway.z) * baseRunwayZ;
+
+          // 尚未鎖定最後進場前，自動選擇順向跑道端，避免飛越機場再 180° 迴轉
+          if (!state.onGround && !state.autoLandFinalCaptured && distArrKm < 45) {
+            const desiredReverse = alongAirportFromAircraft > 0;
+            if (state.autoLandRunwayReverse !== desiredReverse && !state.autoLandCaptured) {
+              state.autoLandRunwayReverse = desiredReverse;
+            }
+          }
+
+          const rwyHdgRad = getAutoLandRunwayHeading(approachRunway) * Math.PI / 180;
           const rwyDirX = Math.sin(rwyHdgRad);
           const rwyDirZ = -Math.cos(rwyHdgRad);
-          const approachRunway = getAirportRunwaySet(arrAp)[0];
-          const thresholdX = approachRunway.x - rwyDirX * (arrAp.rwyLen * 0.42);
-          const thresholdZ = approachRunway.z - rwyDirZ * (arrAp.rwyLen * 0.42);
-          const distToThresholdM = Math.hypot(thresholdX - state.pos.x, thresholdZ - state.pos.z) * WORLD_TO_M;
-          // 固定進場定位點（IAF）：跑道入口前 8 km。先飛向定位點，再截獲最後進場，
-          // 避免直接追逐跑道入口附近的移動目標點而在跑道旁繞圈。
-          const iafDistWorld = 800;
-          const iafX = thresholdX - rwyDirX * iafDistWorld;
-          const iafZ = thresholdZ - rwyDirZ * iafDistWorld;
-          const distToIafM = Math.hypot(iafX - state.pos.x, iafZ - state.pos.z) * WORLD_TO_M;
-          const fafDistWorld = 850;
-          const fafX = arrAp.x - rwyDirX * fafDistWorld;
-          const fafZ = arrAp.z - rwyDirZ * fafDistWorld;
-          const distToFafKm = Math.hypot(fafX - state.pos.x, fafZ - state.pos.z) * WORLD_TO_KM;
-          const cruiseAltM = Math.min(state.cruiseAltM, spec.serviceCeilingM * 0.90);
+          const runwayRightX = Math.cos(rwyHdgRad);
+          const runwayRightZ = Math.sin(rwyHdgRad);
 
-          // 自動降落一旦進入目的地 26 km 範圍就鎖定進場流程，
-          // 不因距離短暫增加而退回巡航爬升，避免在機場附近反覆盤旋。
-          if (state.autoLandRequested && !state.autoLandCaptured && distToThresholdM < 26000) {
-            state.autoLandCaptured = true;
-            showNavToast(`🛬 已捕獲 ${arrAp.name} 進場航線，開始對準跑道`);
-          }
-          if (state.autoLandRequested && state.autoLandCaptured && !state.autoLandFinalCaptured) {
-            const relIafX = state.pos.x - thresholdX;
-            const relIafZ = state.pos.z - thresholdZ;
-            const alongIafM = (relIafX * rwyDirX + relIafZ * rwyDirZ) * WORLD_TO_M;
-            const crossIafM = (relIafX * Math.cos(rwyHdgRad) + relIafZ * Math.sin(rwyHdgRad)) * WORLD_TO_M;
-            // Capture either by entering the IAF radius or by crossing its along-track gate.
-            // The gate prevents the aircraft from orbiting a missed waypoint indefinitely.
-            const insideIafGate = Math.abs(alongIafM + 8000) < 3200 && Math.abs(crossIafM) < 3800;
-            if (distToIafM < 3200 || insideIafGate) {
-              state.autoLandFinalCaptured = true;
-              showNavToast('🛬 已截獲最後進場航線，開始保持跑道中心線');
+          const thresholdX = approachRunway.x - rwyDirX * (approachRunway.rwyLen * 0.42);
+          const thresholdZ = approachRunway.z - rwyDirZ * (approachRunway.rwyLen * 0.42);
+          const distToThresholdM = Math.hypot(thresholdX - state.pos.x, thresholdZ - state.pos.z) * WORLD_TO_M;
+
+          // 雙進場定位點：IAF（跑道頭前 14 km）與 FAF（跑道頭前 7.5 km）
+          const iafX = thresholdX - rwyDirX * 1400;
+          const iafZ = thresholdZ - rwyDirZ * 1400;
+          const distToIafM = Math.hypot(iafX - state.pos.x, iafZ - state.pos.z) * WORLD_TO_M;
+          const fafX = thresholdX - rwyDirX * 750;
+          const fafZ = thresholdZ - rwyDirZ * 750;
+          const distToFafM = Math.hypot(fafX - state.pos.x, fafZ - state.pos.z) * WORLD_TO_M;
+
+          const relThresholdX = state.pos.x - thresholdX;
+          const relThresholdZ = state.pos.z - thresholdZ;
+          const alongTrackM = (relThresholdX * rwyDirX + relThresholdZ * rwyDirZ) * WORLD_TO_M;
+          const crossTrackM = (relThresholdX * runwayRightX + relThresholdZ * runwayRightZ) * WORLD_TO_M;
+
+          // 依據當前高於跑道高度動態計算下降頂點（TOD），確保 B737 與 C172 皆能提早平順下降
+          const todDistanceM = Math.max(
+            26000,
+            altAboveArrRwyM / Math.tan(3.0 * Math.PI / 180) + (spec.id === 'boeing' ? 15000 : 7500)
+          );
+
+          if (!state.onGround && !state.apInitialClimbActive && state.apTerrainStatus !== 'ORBIT_CLIMB' && distToThresholdM <= todDistanceM) {
+            if (!state.autoLandRequested) {
+              state.autoLandRequested = true;
+              state.atcCleared = true;
+              state.autoLandRunwayReverse = alongAirportFromAircraft > 0;
+              showNavToast(`🛬 已抵達下降頂點（距 ${arrAp.name} ${(distToThresholdM / 1000).toFixed(1)} km），自動駕駛已啟動全程自動進場與降落`);
             }
           }
-          if (state.onGround && state.apPhase === 'ROLLOUT') state.apPhase = 'ROLLOUT';
-          else if (state.onGround && state.apDepartureBlocked) state.apPhase = 'TOGA_BLOCKED';
-          else if (state.onGround) state.apPhase = 'TOGA';
-          else if (!state.onGround && state.apInitialClimbActive) state.apPhase = 'INITIAL_CLIMB';
-          else if (!state.onGround && distToThresholdM < 520 && altM < 18) state.apPhase = 'FLARE';
-          else if (!state.onGround && state.autoLandRequested && state.autoLandCaptured) {
-            state.apPhase = state.autoLandFinalCaptured ? 'APP' : 'ALIGN';
-          }
-          else if (!state.onGround && distToThresholdM < 11500) state.apPhase = 'APP';
-          else if (!state.onGround && distToThresholdM < 22000) state.apPhase = 'ALIGN';
-          else if (altM < cruiseAltM - 35) state.apPhase = 'CLIMB';
-          else state.apPhase = 'CRZ';
 
-          if (state.onGround && spec.retractableGear) state.gearDown = true;
-          else if (!state.onGround && state.apPhase !== 'ROLLOUT') state.brake = false;
-          const managedFlaps = ['TOGA', 'INITIAL_CLIMB', 'ALIGN', 'APP', 'FLARE'].includes(state.apPhase) ? 0.75 : 0;
+          if (state.autoLandRequested && !state.autoLandCaptured && distToThresholdM <= Math.min(todDistanceM, 34000)) {
+            state.autoLandCaptured = true;
+            showNavToast(`🛬 已捕獲 ${arrAp.name} 進場走廊，開始導引對準跑道 ${String(getAutoLandRunwayHeading(approachRunway)).padStart(3, '0')}`);
+          }
+
+          if (state.autoLandRequested && state.autoLandCaptured && !state.autoLandFinalCaptured) {
+            const insideFafGate = alongTrackM >= -11500 && alongTrackM <= 400 && Math.abs(crossTrackM) <= 1800;
+            const headingAligned = Math.abs(normalizeAngle(rwyHdgRad - state.heading)) < 0.55;
+            if ((distToFafM < 2200 && headingAligned) || (insideFafGate && headingAligned)) {
+              state.autoLandFinalCaptured = true;
+              showNavToast('🛬 已截獲最後進場中心線與三度下滑道，準備自動降落');
+            }
+          }
+
+          // 5. 判斷地面是否已對準起飛跑道（支援滑行道自動滑行對準跑道）
+          const depRwyRad = depRunway.rwyHeading * Math.PI / 180;
+          const depDirX = Math.sin(depRwyRad), depDirZ = -Math.cos(depRwyRad);
+          const depRightX = Math.cos(depRwyRad), depRightZ = Math.sin(depRwyRad);
+          const depRelX = state.pos.x - depRunway.x, depRelZ = state.pos.z - depRunway.z;
+          const depAlongWorld = depRelX * depDirX + depRelZ * depDirZ;
+          const depCrossWorld = depRelX * depRightX + depRelZ * depRightZ;
+          const depHdgErr = Math.abs(normalizeAngle(depRwyRad - state.heading));
+          const alignedForTakeoff = Math.abs(depCrossWorld) <= depRunway.rwyWidth * 0.45 &&
+            Math.abs(depAlongWorld) <= depRunway.rwyLen * 0.55 &&
+            depHdgErr <= 0.16;
+
+          // 6. 決定當前 AP 飛行階段
+          if (state.onGround && state.apPhase === 'ROLLOUT') {
+            state.apPhase = 'ROLLOUT';
+          } else if (state.onGround && !alignedForTakeoff && state.speed < spec.liftoffKts * 0.6) {
+            state.apPhase = 'TAXI_ALIGN';
+          } else if (state.onGround) {
+            state.apPhase = 'TOGA';
+          } else if (!state.onGround && state.apInitialClimbActive) {
+            state.apPhase = 'INITIAL_CLIMB';
+          } else if (!state.onGround && state.autoLandRequested && altAboveArrRwyM < 16 && alongTrackM >= -750 && alongTrackM <= approachRunway.rwyLen * 0.65) {
+            state.apPhase = 'FLARE';
+          } else if (!state.onGround && state.autoLandRequested && state.autoLandCaptured) {
+            if (state.autoLandFinalCaptured || distToThresholdM < 10500) state.apPhase = 'APP';
+            else if (distToThresholdM < 25000) state.apPhase = 'ALIGN';
+            else state.apPhase = 'DESCENT';
+          } else if (!state.onGround && distToThresholdM < 10500) {
+            state.apPhase = 'APP';
+          } else if (!state.onGround && distToThresholdM < 24000) {
+            state.apPhase = 'ALIGN';
+          } else if (altM < cruiseAltM - 35) {
+            state.apPhase = 'CLIMB';
+          } else {
+            state.apPhase = 'CRZ';
+          }
+
+          // 起落架、煞車與襟翼管理
+          if (state.onGround) {
+            if (spec.retractableGear) state.gearDown = true;
+          } else if (state.apPhase !== 'ROLLOUT') {
+            state.brake = false;
+          }
+
+          let managedFlaps = 0;
+          if (state.apPhase === 'TOGA' || state.apPhase === 'INITIAL_CLIMB') managedFlaps = 0.33;
+          else if (state.apPhase === 'ALIGN') managedFlaps = 0.33;
+          else if (state.apPhase === 'APP' || state.apPhase === 'FLARE') managedFlaps = 0.75;
           state.flaps += (managedFlaps - state.flaps) * smoothRate(2.8);
+
+          // 7. 油門與空速控制
           if (state.fuelPct <= 0) {
             state.throttle = 0;
           } else if (state.apPhase === 'ROLLOUT') {
             state.throttle = 0;
-            state.brake = state.touchdownStage === 'NONE';
-          } else if (state.apPhase === 'TOGA_BLOCKED') {
-            state.throttle = 0; state.brake = true;
+            state.brake = state.touchdownStage === 'NONE' || state.touchdownStage === 'NOSE';
+          } else if (state.apPhase === 'TAXI_ALIGN') {
+            const targetTaxiMs = 10.5; // ~20 kts
+            const speedErr = targetTaxiMs - state.speed * FlightPhysics.KNOT_TO_MS;
+            state.brake = speedErr < -2.0;
+            state.throttle = speedErr > 0 ? THREE.MathUtils.clamp(0.22 + speedErr * 0.08, 0.12, 0.45) : 0;
           } else if (state.apPhase === 'TOGA' && state.onGround) {
             state.brake = false;
-            state.throttle += (0.9 - state.throttle) * smoothRate(4.5);
+            state.throttle += (1.0 - state.throttle) * smoothRate(5.5);
+          } else if (state.apPhase === 'FLARE') {
+            // 拉平階段平滑收油門至怠速，避免飄浮衝出著陸區
+            state.throttle += (0.0 - state.throttle) * smoothRate(4.5);
           } else {
             let targetSpeedKts = null;
-            if (state.apPhase === 'INITIAL_CLIMB') targetSpeedKts = Math.max(spec.liftoffKts * 1.2, spec.stallSpeed * 1.45);
-            else if (state.apPhase === 'CLIMB') targetSpeedKts = Math.max(spec.stallSpeed * 1.55, spec.cruiseSpeed * 0.78);
-            else if (state.apPhase === 'CRZ') targetSpeedKts = spec.cruiseSpeed;
-            else if (['ALIGN', 'APP', 'FLARE'].includes(state.apPhase)) {
-              const flare = state.apPhase === 'FLARE';
-              targetSpeedKts = Math.max(spec.stallSpeed * (flare ? 1.24 : 1.35),
-                spec.id === 'prop' ? (flare ? 61 : 66) : (flare ? 142 : 150));
+            if (state.apPhase === 'INITIAL_CLIMB') {
+              targetSpeedKts = Math.max(spec.liftoffKts * 1.18, spec.stallSpeed * 1.42);
+            } else if (state.apPhase === 'CLIMB') {
+              targetSpeedKts = Math.max(spec.stallSpeed * 1.52, spec.cruiseSpeed * 0.80);
+            } else if (state.apPhase === 'CRZ') {
+              targetSpeedKts = spec.cruiseSpeed;
+            } else if (state.apPhase === 'DESCENT') {
+              targetSpeedKts = spec.id === 'prop' ? 96 : 210;
+            } else if (state.apPhase === 'ALIGN') {
+              targetSpeedKts = spec.id === 'prop' ? 76 : 168;
+            } else if (state.apPhase === 'APP') {
+              targetSpeedKts = Math.max(spec.stallSpeed * 1.24, spec.id === 'prop' ? 64 : 142);
             }
             if (targetSpeedKts !== null) {
               const targetSpeedMs = targetSpeedKts * FlightPhysics.KNOT_TO_MS;
               const speedErrorMs = targetSpeedMs - state.speed * FlightPhysics.KNOT_TO_MS;
-              const desiredAccel = THREE.MathUtils.clamp(speedErrorMs * 0.35, -1.8, 1.8);
-              const throttleCommand = Math.min(state.apPhase === 'FLARE' ? 0.72 : 0.98, FlightPhysics.throttleForTargetSpeed({
+              const desiredAccel = THREE.MathUtils.clamp(speedErrorMs * 0.42, -2.2, 2.2);
+              const throttleCommand = Math.min(0.98, FlightPhysics.throttleForTargetSpeed({
                 speedMs: state.speed * FlightPhysics.KNOT_TO_MS, verticalSpeedMs: state.verticalSpeedMs, pitchRad: state.pitch, rollRad: state.roll,
                 altitudeM: altM, onGround: false, brake: false, gearDown: state.gearDown, flaps: state.flaps
               }, spec, targetSpeedMs, desiredAccel, { powerFactor: ceilingPowerFactor }).throttle);
-              state.throttle += (throttleCommand - state.throttle) * smoothRate(state.apPhase === 'FLARE' ? 2.8 : 3.8);
+              state.throttle += (throttleCommand - state.throttle) * smoothRate(4.0);
             }
           }
 
+          // 8. 地面與空中橫向 / 縱向姿態導引
           if (state.onGround) {
-            if (state.apPhase === 'TOGA') {
-              const depAp = getAirport(state.depCode);
-              const nearAp = checkIfOnRunway(state.pos.x, state.pos.z) || depAp;
-              const takeOffHdg = nearAp.rwyHeading * Math.PI / 180;
+            if (state.apPhase === 'TAXI_ALIGN') {
+              // 從滑行道自動導引至跑道起飛端中心線
+              const entryX = depRunway.x - depDirX * (depRunway.rwyLen * 0.42);
+              const entryZ = depRunway.z - depDirZ * (depRunway.rwyLen * 0.42);
+              const distToEntry = Math.hypot(entryX - state.pos.x, entryZ - state.pos.z);
+              const targetTaxiHdg = distToEntry > 12
+                ? Math.atan2(entryX - state.pos.x, -(entryZ - state.pos.z))
+                : depRwyRad;
+              const hdgErr = normalizeAngle(targetTaxiHdg - state.heading);
+              state.heading += THREE.MathUtils.clamp(hdgErr * 2.2, -0.75, 0.75) * dt;
+              state.pitch += (0 - state.pitch) * smoothRate(6.0);
+              state.roll += (0 - state.roll) * smoothRate(6.0);
+            } else if (state.apPhase === 'TOGA') {
+              // 跑道中心線閉迴路追蹤 + 航向保持，防止側風吹偏
+              const centerlineCorrection = THREE.MathUtils.clamp(-depCrossWorld * 0.0085, -0.18, 0.18);
+              const takeOffHdg = normalizeAngle(depRwyRad + centerlineCorrection);
               const hdgErr = normalizeAngle(takeOffHdg - state.heading);
-              state.heading += THREE.MathUtils.clamp(hdgErr * 2.5, -0.5, 0.5) * dt;
+              state.heading += THREE.MathUtils.clamp(hdgErr * 3.2, -0.55, 0.55) * dt;
               state.roll += (0 - state.roll) * smoothRate(6.0);
               const rotationPitch = spec.id === 'prop' ? 0.19 : 0.18;
-              if (state.speed >= spec.liftoffKts * 0.94) state.pitch += (rotationPitch - state.pitch) * smoothRate(3.6);
+              if (state.speed >= spec.liftoffKts * 0.92) state.pitch += (rotationPitch - state.pitch) * smoothRate(4.0);
               else state.pitch += (0 - state.pitch) * smoothRate(5.0);
             } else {
               state.pitch += (0 - state.pitch) * smoothRate(6.0);
               state.roll += (0 - state.roll) * smoothRate(6.0);
               if (state.apPhase === 'ROLLOUT') {
-                // Keep the aircraft aligned with the runway and gently correct cross-track drift.
-                const runwayRightX = Math.cos(rwyHdgRad), runwayRightZ = Math.sin(rwyHdgRad);
-                const crossTrackWorld = (state.pos.x - arrAp.x) * runwayRightX + (state.pos.z - arrAp.z) * runwayRightZ;
-                const headingCorrection = THREE.MathUtils.clamp(-crossTrackWorld * 0.00022, -0.12, 0.12);
+                // 使用真實進場跑道座標（含桃園跑道中心偏移）進行中心線追蹤
+                const rwyCrossWorld = (state.pos.x - approachRunway.x) * runwayRightX + (state.pos.z - approachRunway.z) * runwayRightZ;
+                const headingCorrection = THREE.MathUtils.clamp(-rwyCrossWorld * 0.006, -0.16, 0.16);
                 const rolloutHeading = normalizeAngle(rwyHdgRad + headingCorrection);
                 const rolloutError = normalizeAngle(rolloutHeading - state.heading);
-                state.heading += THREE.MathUtils.clamp(rolloutError * 1.8, -0.32, 0.32) * dt;
-                state.rudder = THREE.MathUtils.clamp(rolloutError * 1.5, -0.25, 0.25);
+                state.heading += THREE.MathUtils.clamp(rolloutError * 2.4, -0.4, 0.4) * dt;
+                state.rudder = THREE.MathUtils.clamp(rolloutError * 1.8, -0.35, 0.35);
               }
               if (state.speed < 1) state.speed = 0;
             }
           } else {
+            // 空中起落架自動收放
             if (spec.retractableGear) {
               if (state.apPhase === 'APP' || state.apPhase === 'FLARE') {
-                if (distArrKm <= 7.5 && !state.gearDown) {
+                if (distToThresholdM <= 9500 && !state.gearDown) {
                   state.gearDown = true;
-                  showNavToast(`🛞 自動駕駛進場：距離 ${arrAp.name} 7.5 km，已自動放下起落架`);
+                  showNavToast(`🛞 自動駕駛進場：距離 ${arrAp.name} ${(distToThresholdM / 1000).toFixed(1)} km，已自動放下起落架`);
                 }
-              } else if (altM > 45 && state.gearDown) {
+              } else if (altM - state.apInitialClimbAirportElevationM > 38 && state.gearDown) {
                 state.gearDown = false;
               }
             }
 
+            // 橫向坡度（Roll / Heading）控制
             if (state.apPhase === 'INITIAL_CLIMB') {
-              const safeToUseAlternateHeading = state.apInitialClimbEarlyTurn && state.apInitialClimbStableTimer >= 1.5;
-              const climbHeading = safeToUseAlternateHeading ? state.apDepartureHeading : state.apDepartureRunwayHeading;
+              const safeToTurn = state.apInitialClimbEarlyTurn && state.apInitialClimbStableTimer >= 1.2 && (altM - state.apInitialClimbAirportElevationM) >= 65;
+              const climbHeading = safeToTurn ? state.apDepartureHeading : state.apDepartureRunwayHeading;
               const hdgDiff = normalizeAngle(climbHeading - state.heading);
-              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 0.7, -0.16, 0.16);
-              state.roll += (desiredRoll - state.roll) * smoothRate(2.2);
-            } else if (state.apTerrainStatus === 'AVOID' && state.apTerrainPlan?.safe) {
+              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 0.95, -0.26, 0.26);
+              state.roll += (desiredRoll - state.roll) * smoothRate(2.8);
+            } else if (state.apTerrainStatus === 'ORBIT_CLIMB' && state.apTerrainPlan?.safe) {
               const hdgDiff = normalizeAngle(state.apTerrainPlan.heading - state.heading);
-              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 0.9, -0.35, 0.35);
+              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 1.0, -0.32, 0.32);
               state.roll += (desiredRoll - state.roll) * smoothRate(3.0);
+            } else if (state.apTerrainStatus === 'AVOID' && state.apTerrainPlan?.safe && !state.autoLandCaptured) {
+              const hdgDiff = normalizeAngle(state.apTerrainPlan.heading - state.heading);
+              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 1.1, -0.38, 0.38);
+              state.roll += (desiredRoll - state.roll) * smoothRate(3.2);
             } else if (state.autoLandRequested && state.autoLandCaptured) {
-              const relX = state.pos.x - thresholdX;
-              const relZ = state.pos.z - thresholdZ;
-              const alongTrack = relX * rwyDirX + relZ * rwyDirZ;
-              const runwayRightX = Math.cos(rwyHdgRad);
-              const runwayRightZ = Math.sin(rwyHdgRad);
-              const crossTrack = relX * runwayRightX + relZ * runwayRightZ;
               let targetHdg;
-              if (!state.autoLandFinalCaptured) {
-                // 初始進場：直接飛向跑道前 8 km 的定位點，不追逐跑道入口周圍的圓弧目標。
-                targetHdg = Math.atan2(iafX - state.pos.x, -(iafZ - state.pos.z));
+              if (!state.autoLandFinalCaptured && distToThresholdM > 9500) {
+                // 初始進場：依序飛向 IAF (14 km) 與 FAF (7.5 km)，建立穩定的跑道延長線切入角
+                const aimFixX = distToIafM > 3500 ? iafX : fafX;
+                const aimFixZ = distToIafM > 3500 ? iafZ : fafZ;
+                targetHdg = Math.atan2(aimFixX - state.pos.x, -(aimFixZ - state.pos.z));
               } else {
-                // 最後進場：以中心線偏差產生有限的航向修正，避免飛過入口後仍追逐身後的點。
-                const crossTrackM = crossTrack * WORLD_TO_M;
-                const correction = THREE.MathUtils.clamp(
-                  -Math.atan2(crossTrackM, Math.max(900, -alongTrack * WORLD_TO_M)) * 1.15,
-                  -0.32, 0.32
+                // 最後進場與拉平：高精度跑道中心線閉迴路追蹤
+                const effectiveDistM = Math.max(550, -alongTrackM);
+                const interceptCorrection = THREE.MathUtils.clamp(
+                  -Math.atan2(crossTrackM * 1.45, effectiveDistM) * 1.2,
+                  -0.36, 0.36
                 );
-                targetHdg = normalizeAngle(rwyHdgRad + correction);
+                targetHdg = normalizeAngle(rwyHdgRad + interceptCorrection);
               }
               const hdgDiff = normalizeAngle(targetHdg - state.heading);
-              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 1.25, -0.42, 0.42);
-              state.roll += (desiredRoll - state.roll) * smoothRate(4.0);
-            } else if (state.apPhase === 'ALIGN' || distArrKm > 9.5) {
-              const targetHdg = state.apTerrainStatus === 'AVOID' && state.apTerrainPlan?.safe
-                ? state.apTerrainPlan.heading
-                : Math.atan2(fafX - state.pos.x, -(fafZ - state.pos.z));
-              const hdgDiff = normalizeAngle(targetHdg - state.heading);
-              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 0.9, -0.35, 0.35);
-              state.roll += (desiredRoll - state.roll) * smoothRate(3.0);
+              const maxBank = state.apPhase === 'FLARE' ? 0.06 : (state.apPhase === 'APP' ? 0.30 : 0.45);
+              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 1.45, -maxBank, maxBank);
+              state.roll += (desiredRoll - state.roll) * smoothRate(4.5);
             } else {
-              const aimPointX = arrAp.x - rwyDirX * 55;
-              const aimPointZ = arrAp.z - rwyDirZ * 55;
-              const bearingToAim = Math.atan2(aimPointX - state.pos.x, -(aimPointZ - state.pos.z));
-              const crossTrackErr = normalizeAngle(bearingToAim - rwyHdgRad);
-              const interceptHdg = normalizeAngle(rwyHdgRad + THREE.MathUtils.clamp(crossTrackErr * 1.85, -0.45, 0.45));
-              const desiredRoll = THREE.MathUtils.clamp(normalizeAngle(interceptHdg - state.heading) * 1.4, -0.35, 0.35);
-              state.roll += (desiredRoll - state.roll) * smoothRate(4.8);
+              const targetHdg = (state.apTerrainPlan?.safe && distArrKm > 16)
+                ? state.apTerrainPlan.heading
+                : Math.atan2(iafX - state.pos.x, -(iafZ - state.pos.z));
+              const hdgDiff = normalizeAngle(targetHdg - state.heading);
+              const desiredRoll = THREE.MathUtils.clamp(hdgDiff * 1.05, -0.38, 0.38);
+              state.roll += (desiredRoll - state.roll) * smoothRate(3.2);
             }
 
+            // 縱向垂直速率（Vertical Speed / Glideslope / Flare）控制
             let desiredVyMs = 0;
             if (state.apPhase === 'INITIAL_CLIMB') {
               const aglM = Math.max(0, altM - state.apInitialClimbAirportElevationM);
-              desiredVyMs = THREE.MathUtils.clamp((state.apInitialClimbTargetAglM - aglM) * 0.45, 2.5, spec.maxClimbRateMs * 0.65);
-            } else if (state.apTerrainStatus === 'AVOID') {
-              desiredVyMs = THREE.MathUtils.clamp((cruiseAltM - altM) * 0.4, -spec.maxDescentRateMs, spec.maxClimbRateMs * 0.7);
-            } else if (state.apPhase === 'FLARE') desiredVyMs = -0.45;
-            else if (state.apPhase === 'APP' || state.apPhase === 'ALIGN') {
-              let glideRangeM = distToThresholdM;
-              if (state.autoLandRequested && state.autoLandCaptured) {
-                const relX = state.pos.x - thresholdX;
-                const relZ = state.pos.z - thresholdZ;
-                const alongTrack = relX * rwyDirX + relZ * rwyDirZ;
-                const crossTrack = relX * Math.cos(rwyHdgRad) + relZ * Math.sin(rwyHdgRad);
-                glideRangeM = state.autoLandFinalCaptured
-                  ? Math.max(0, -alongTrack * WORLD_TO_M)
-                  : Math.max(0, distToIafM + 8000);
-              }
-              const gsAltM = Math.min(cruiseAltM, 1.5 + glideRangeM * Math.tan(3.0 * Math.PI / 180));
-              desiredVyMs = THREE.MathUtils.clamp((gsAltM - altM) * 0.45, -spec.maxDescentRateMs, spec.maxClimbRateMs * 0.6);
+              desiredVyMs = THREE.MathUtils.clamp((state.apInitialClimbTargetAglM - aglM) * 0.45, 3.0, spec.maxClimbRateMs * 0.78);
+            } else if (state.apTerrainStatus === 'ORBIT_CLIMB') {
+              desiredVyMs = spec.maxClimbRateMs * 0.75;
+            } else if (state.apPhase === 'FLARE') {
+              // 依離跑道真實高度（AGL）漸進減小下降率，確保 -120 ~ -180 FPM 輕柔觸地
+              desiredVyMs = THREE.MathUtils.clamp(-0.58 - altAboveArrRwyM * 0.13, -2.4, -0.58);
+            } else if (state.apPhase === 'APP' || state.apPhase === 'ALIGN' || state.apPhase === 'DESCENT') {
+              // 瞄準跑道入口後 220 m 的著陸區瞄準點，並相對於跑道標高計算三度下滑道
+              const glideRangeM = state.autoLandFinalCaptured
+                ? Math.max(0, (-alongTrackM) + 220)
+                : Math.max(0, distToThresholdM + 220);
+              const gsAltAboveRwyM = Math.min(Math.max(0, cruiseAltM - arrRwyElevM), glideRangeM * Math.tan(3.0 * Math.PI / 180));
+              const altErrAboveRwyM = gsAltAboveRwyM - altAboveArrRwyM;
+              desiredVyMs = THREE.MathUtils.clamp(altErrAboveRwyM * 0.52, -spec.maxDescentRateMs * 0.88, spec.maxClimbRateMs * 0.55);
             } else {
               const altErrM = cruiseAltM - altM;
-              desiredVyMs = THREE.MathUtils.clamp(altErrM * 0.40, -spec.maxDescentRateMs, spec.maxClimbRateMs);
+              desiredVyMs = THREE.MathUtils.clamp(altErrM * 0.42, -spec.maxDescentRateMs, spec.maxClimbRateMs * 0.82);
             }
-            // 依垂直速度誤差決定加速度，再由升力反算目標攻角。
-            const targetVerticalAccel = THREE.MathUtils.clamp((desiredVyMs - state.verticalSpeedMs) * 1.3, -4, 4);
+
+            // 依垂直速度誤差決定加速度，再由升力反算目標攻角
+            const targetVerticalAccel = THREE.MathUtils.clamp((desiredVyMs - state.verticalSpeedMs) * 1.45, -4.5, 4.5);
             const targetPitch = THREE.MathUtils.clamp(FlightPhysics.pitchForVerticalAcceleration({
               speedMs: state.speed * FlightPhysics.KNOT_TO_MS, verticalSpeedMs: state.verticalSpeedMs, pitchRad: state.pitch,
               rollRad: state.roll, altitudeM: altM, flaps: state.flaps
-            }, spec, targetVerticalAccel), -0.16, 0.28);
-            state.pitch += (targetPitch - state.pitch) * smoothRate(4.5);
+            }, spec, targetVerticalAccel), -0.18, 0.28);
+            state.pitch += (targetPitch - state.pitch) * smoothRate(4.8);
 
-            const turnRate = Math.sin(state.roll) * 0.78;
+            const turnRate = Math.sin(state.roll) * 0.82;
             state.heading += turnRate * dt;
           }
         } else {
@@ -3353,7 +3551,7 @@
 
         if (state.autopilot) {
           apPhaseEl.classList.remove('hidden');
-          const apStatusPhase = state.apTerrainStatus === 'AVOID' ? '繞避地形' : state.apPhase;
+          const apStatusPhase = state.apTerrainStatus === 'ORBIT_CLIMB' ? '盤旋爬升避障' : (state.apTerrainStatus === 'AVOID' ? '繞避地形' : state.apPhase);
           apPhaseEl.textContent = 'AP:' + apStatusPhase + ' 電腦獨占・玩家輸入鎖定 ' + state.arrCode + '/' + state.cruiseAltM.toLocaleString() + 'm';
           apPhaseEl.title = '自動駕駛已啟用：電腦獨占飛機控制，玩家飛行輸入已鎖定。目標航點 ' + state.arrCode + '，目標高度 ' + state.cruiseAltM.toLocaleString() + ' m。高度、速度及航向見飛行儀表。按 AP 按鈕或專用 AP 鍵解除。';
         } else if (state.manualInputRearmRequired) {
@@ -4342,22 +4540,33 @@
       }
       function startAutoLand() {
         if (state.phase !== 'FLIGHT') { showNavToast('請先進入飛行任務，再啟動自動降落'); return; }
-        if (state.onGround) { showNavToast('目前飛機在地面，請起飛後再啟動自動降落'); return; }
-        if (state.autopilot) { showNavToast('自動駕駛已接管飛機；目前不接受玩家飛行模式指令。'); return; }
+        if (state.onGround) { showNavToast('目前飛機在地面，請先開啟 AP 自動起飛或手動起飛後再啟動自動降落'); return; }
         const landingAirport = getAirport(state.arrCode);
-        const baseRunwayRad = landingAirport.rwyHeading * Math.PI / 180;
+        const landingRunway = getPrimaryAirportRunway(landingAirport);
+        const baseRunwayRad = landingRunway.rwyHeading * Math.PI / 180;
         const baseRunwayX = Math.sin(baseRunwayRad), baseRunwayZ = -Math.cos(baseRunwayRad);
-        const alongRunwayFromAirport = (state.pos.x - landingAirport.x) * baseRunwayX + (state.pos.z - landingAirport.z) * baseRunwayZ;
+        const alongRunwayFromAirport = (state.pos.x - landingRunway.x) * baseRunwayX + (state.pos.z - landingRunway.z) * baseRunwayZ;
         // 選擇飛機所在一側對應的跑道方向；同一條跑道可由兩端進場，避免從跑道背面繞圈。
         state.autoLandRunwayReverse = alongRunwayFromAirport > 0;
-        state.autopilot = true; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false;
-        clearManualFlightInputState(false); state.autoLandRequested = true; state.atcCleared = true;
-        state.apPhase = 'ALIGN'; state.autoLandCaptured = false; state.autoLandFinalCaptured = false; state.atcPhaseAnnounced=''; state.atcApproachAreaAnnounced=false;
-        state.pendingLandingResult = false; state.lastTouchdownVs = 0;
+        state.autopilot = true;
+        state.apInitialClimbActive = false;
+        state.apDisconnectReason = '';
+        state.apTerrainUnsafeTimer = 0;
+        state.apTerrainWarningShown = false;
+        clearManualFlightInputState(false);
+        state.autoLandRequested = true;
+        state.atcCleared = true;
+        state.apPhase = 'ALIGN';
+        state.autoLandCaptured = true;
+        state.autoLandFinalCaptured = false;
+        state.atcPhaseAnnounced = '';
+        state.atcApproachAreaAnnounced = false;
+        state.pendingLandingResult = false;
+        state.lastTouchdownVs = 0;
         state.simSpeed = 1; state.speedOptionIndex = 0;
         const speedBtn = document.getElementById('btnSimSpeed'); if (speedBtn) speedBtn.textContent = '⏩ 1x';
         const b=document.getElementById('btnAutopilot'); b.textContent='🤖 AP 開'; b.className='btn-sim px-2 py-1 rounded-lg bg-sky-500 text-slate-950 border border-sky-300 font-black cursor-pointer';
-        atcSay(`${landingAirport.name}塔台呼叫：${state.selectedAircraft==='boeing'?'波音客機':'塞斯納小型飛機'}已進入進場。准許降落跑道 ${String(getAutoLandRunwayHeading(landingAirport)).padStart(3,'0')}。請維持三度下滑道。`, '已發布降落許可');
+        atcSay(`${landingAirport.name}塔台呼叫：${state.selectedAircraft==='boeing'?'波音客機':'塞斯納小型飛機'}已進入進場。准許降落跑道 ${String(getAutoLandRunwayHeading(landingRunway)).padStart(3,'0')}。請維持三度下滑道。`, '已發布降落許可');
         showNavToast('🛬 自動降落已啟動：ALIGN → APPROACH → FLARE → TOUCHDOWN / ROLLOUT');
       }
       function setTimeOfDay() {
@@ -4420,9 +4629,10 @@
         document.getElementById('atcRange').textContent=d.toFixed(1)+' km';
         if(!state.autopilot) return;
         const phaseMessages={
-          ALIGN:'請對準跑道方向，截獲跑道延長線，並接上三度下滑道。',
+          DESCENT:'已抵達下降頂點，自動駕駛開始依三度下滑道剖面下降高度。',
+          ALIGN:'正在對準跑道延長線與進場定位點，準備截獲最後進場航道。',
           APP:'已進入最後進場。三度下滑道已截獲，降落許可持續有效。',
-          FLARE:'準備拉平。請減小下降率，跑道淨空。',
+          FLARE:'進入拉平階段。油門收至怠速，平滑減小下降率準備接地。',
           ROLLOUT:'已確認觸地，自動煞車已啟動。請保持跑道中心線，直到飛機完全停止。'
         };
         if(d<25 && !state.atcApproachAreaAnnounced) {
