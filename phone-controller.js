@@ -253,4 +253,7 @@
   var tpScript = document.createElement('script');
   tpScript.src = 'teleport-skill.js';
   document.head.appendChild(tpScript);
+  var gzScript = document.createElement('script');
+  gzScript.src = 'goal-zone.js';
+  document.head.appendChild(gzScript);
 })();
