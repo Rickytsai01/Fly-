@@ -902,6 +902,9 @@
         simSpeedOptions: [1,5,10,20], speedOptionIndex: 0, atcTimer: 0,
         physicsAccumulator: 0, pendingLandingResult: false
       };
+      // 供傳送技能、無敵區域等外掛模組使用
+      window.__flyState = state;
+      window.__flyGame = { state: state, getAirport: getAirport, showMissionResult: showMissionResult };
 
       const SoundEngine = {
         ctx: null, masterGain: null, engineOsc1: null, engineOsc2: null, engineGain: null, noiseGain: null, filterNode: null,
