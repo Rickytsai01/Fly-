@@ -18,6 +18,7 @@
   var prevButtons = {};
   var prevAutopilot = false;
   var prevSpeed = 1;
+  var prevTeleport = 0;
   var heldKeys = {}; // code -> true，目前由本程式按住的鍵
   var pulseTimer = null;
   var pulsePhase = 0;
@@ -119,6 +120,12 @@
       // 這裡送一次 Tab 前進一格，與手機端的循環步進一致。
       prevSpeed = state.speed;
       tapKey('Tab', 'Tab');
+    }
+    // 傳送技能：手機按一次計數 +1，這裡施放一次
+    if (typeof state.teleport === 'number' && state.teleport !== prevTeleport) {
+      prevTeleport = state.teleport;
+      if (window.FlyTeleport) window.FlyTeleport.cast();
+      else tapKey('KeyT', 't');
     }
     // 邊緣觸發按鈕：襟翼 F、起落架 G、視角 V、煞車 Space（皆為切換型）、暫停 Escape
     var edgeMap = [
@@ -241,4 +248,9 @@
   });
   panel.querySelector('#flyPcRegen').addEventListener('click', startPeer);
   window.addEventListener('beforeunload', releaseAll);
+
+  // 自動載入傳送技能模組（不用改 index.html）
+  var tpScript = document.createElement('script');
+  tpScript.src = 'teleport-skill.js';
+  document.head.appendChild(tpScript);
 })();
