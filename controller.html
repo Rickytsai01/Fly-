@@ -9,53 +9,57 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #020617; color: #e2e8f0;
     font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif; touch-action: none;
     -webkit-user-select: none; user-select: none; }
-  #topbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
-  #topbar .title { font-weight: 800; }
-  #codeInput { width: 110px; padding: 9px 10px; border-radius: 10px; border: 1px solid #475569;
-    background: #0f172a; color: #fff; font-size: 18px; letter-spacing: 3px; text-align: center; }
-  .pill { padding: 9px 14px; border-radius: 999px; border: 1px solid #475569;
-    background: #1e293b; color: #e2e8f0; font-weight: 700; font-size: 14px; }
+  /* 頂欄：一列搞定，不換行擠壓操控區 */
+  #topbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; height: 48px;
+    white-space: nowrap; overflow: hidden; }
+  #topbar .title { font-weight: 800; font-size: 15px; }
+  #codeInput { width: 104px; padding: 7px 8px; border-radius: 10px; border: 1px solid #475569;
+    background: #0f172a; color: #fff; font-size: 17px; letter-spacing: 3px; text-align: center; }
+  .pill { padding: 7px 13px; border-radius: 999px; border: 1px solid #475569;
+    background: #1e293b; color: #e2e8f0; font-weight: 700; font-size: 13px; }
   .pill:active { background: #334155; }
-  #status { color: #fbbf24; font-size: 13px; }
+  #status { color: #fbbf24; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
   #status.ok { color: #4ade80; }
-  #pad { position: relative; height: calc(100dvh - 58px); }
-  .shoulder { position: absolute; top: 2px; display: flex; gap: 8px; }
-  #shoulderL { left: 12px; } #shoulderR { right: 12px; }
-  .shoulder button { width: 74px; height: 44px; border-radius: 14px; border: 1px solid #475569;
-    background: #1e293b; color: #e2e8f0; font-weight: 800; font-size: 15px; touch-action: none; }
+  #pad { position: relative; height: calc(100dvh - 48px); }
+  /* 肩部鍵：左右上角，矮一點不佔空間 */
+  .shoulder { position: absolute; top: 4px; display: flex; gap: 8px; z-index: 3; }
+  #shoulderL { left: 14px; } #shoulderR { right: 14px; }
+  .shoulder button { width: 72px; height: 38px; border-radius: 12px; border: 1px solid #475569;
+    background: #1e293b; color: #e2e8f0; font-weight: 800; font-size: 14px; touch-action: none; }
   .shoulder button.pressed, .face button.pressed { background: #2563eb; border-color: #93c5fd; }
-  .stick { position: absolute; bottom: 18px; width: 168px; height: 168px; border-radius: 50%;
-    border: 2px solid rgba(148,163,184,.55); background: radial-gradient(circle, rgba(30,41,59,.35), rgba(15,23,42,.85));
-    touch-action: none; }
-  #stickL { left: 18px; } #stickR { right: 196px; }
-  .knob { position: absolute; left: 50%; top: 50%; width: 72px; height: 72px; border-radius: 50%;
+  /* 雙搖桿：下方左右對稱（PS5 式），尺寸跟著螢幕高度縮放 */
+  .stick { position: absolute; bottom: 12px; width: min(38vmin, 168px); height: min(38vmin, 168px);
+    border-radius: 50%; border: 2px solid rgba(148,163,184,.55);
+    background: radial-gradient(circle, rgba(30,41,59,.35), rgba(15,23,42,.85)); touch-action: none; }
+  #stickL { left: 22px; } #stickR { left: 54%; }
+  .knob { position: absolute; left: 50%; top: 50%; width: 43%; height: 43%; border-radius: 50%;
     transform: translate(-50%, -50%); background: radial-gradient(circle at 35% 30%, #64748b, #1e293b);
     border: 2px solid #94a3b8; pointer-events: none; }
-  .stickLabel { position: absolute; left: 0; right: 0; bottom: -2px; text-align: center;
+  .stickLabel { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center;
     font-size: 11px; color: #94a3b8; pointer-events: none; }
-  /* 兩個圓圈：不聰明的自動駕駛 / 倍速（取代十字鍵） */
-  #circles { position: absolute; left: 26px; top: 64px; display: flex; gap: 14px; }
-  #circles button { width: 104px; height: 104px; border-radius: 50%; border: 2px solid #475569;
-    background: #1e293b; color: #e2e8f0; font-weight: 800; font-size: 15px; line-height: 1.35;
-    padding: 10px; touch-action: none; }
+  /* 兩個圓圈：左上方（原本十字鍵位置），縮小一點留呼吸空間 */
+  #circles { position: absolute; left: 22px; top: 52px; display: flex; gap: 12px; z-index: 2; }
+  #circles button { width: min(21vmin, 92px); height: min(21vmin, 92px); border-radius: 50%;
+    border: 2px solid #475569; background: #1e293b; color: #e2e8f0; font-weight: 800;
+    font-size: 13px; line-height: 1.3; padding: 8px; touch-action: none; }
   #btnAutopilot.on { background: #14532d; border-color: #22c55e; color: #bbf7d0; }
-  #btnSpeed { font-size: 17px; }
-  .face { position: absolute; right: 14px; bottom: 58px; width: 168px; height: 168px; }
-  .face button { position: absolute; width: 62px; height: 62px; border-radius: 50%;
+  #btnSpeed { font-size: 15px; }
+  /* △○✕□：右上方，跟右搖桿上下錯開 */
+  .face { position: absolute; right: 22px; top: 50px; width: min(38vmin, 168px); height: min(38vmin, 168px); }
+  .face button { position: absolute; width: 37%; height: 37%; border-radius: 50%;
     border: 2px solid #475569; background: #1e293b; color: #e2e8f0; font-size: 13px;
     font-weight: 700; line-height: 1.25; touch-action: none; }
-  #btnTriangle { left: 53px; top: 0; }
-  #btnCircle { right: 0; top: 53px; }
-  #btnCross { left: 53px; bottom: 0; }
-  #btnSquare { left: 0; top: 53px; }
-  #btnOptions { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); }
+  #btnTriangle { left: 31.5%; top: 0; }
+  #btnCircle { right: 0; top: 31.5%; }
+  #btnCross { left: 31.5%; bottom: 0; }
+  #btnSquare { left: 0; top: 31.5%; }
+  /* Options：正中央上方小小一顆 */
+  #btnOptions { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 3; }
   @media (orientation: portrait) {
-    .stick { width: 132px; height: 132px; }
-    #stickR { right: 150px; }
-    .face { width: 136px; height: 136px; bottom: 44px; }
-    #btnTriangle, #btnCross { left: 37px; }
-    #btnCircle, #btnSquare { top: 37px; }
-    #circles button { width: 88px; height: 88px; font-size: 13px; }
+    #topbar .title { display: none; }
+    #stickR { left: auto; right: 22px; }
+    .face { top: 46px; }
+    #circles { top: 48px; }
   }
 </style>
 </head>
@@ -65,7 +69,7 @@
   <input id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="配對碼">
   <button class="pill" id="connectBtn" type="button">連接</button>
   <button class="pill" id="invertBtn" type="button">Y 反轉：關</button>
-  <span id="status">在電腦遊戲點「手機搖桿」拿配對碼</span>
+  <span id="status">看電腦遊戲右上角的配對碼</span>
 </div>
 
 <div id="pad">
@@ -149,7 +153,7 @@
       conn.on('error', function () { setStatus('連接錯誤，請確認配對碼後重試'); });
     });
     peer.on('error', function (err) {
-      if (err && err.type === 'peer-unavailable') setStatus('找不到這個配對碼，請確認電腦遊戲已開啟手機搖桿');
+      if (err && err.type === 'peer-unavailable') setStatus('找不到這個配對碼，請確認電腦遊戲已開啟');
       else setStatus('連接失敗：' + (err && err.type ? err.type : '未知錯誤') + '，請重試');
     });
   });
