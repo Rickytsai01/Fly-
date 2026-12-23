@@ -2,7 +2,7 @@
 /*
  * Fly 手機搖桿（遊戲端接收程式）
  * 由 index.html 以一行 <script src="phone-controller.js"></script> 載入。
- * 電腦點「手機搖桿」取得 6 位數配對碼，手機開 controller.html 輸入配對碼，
+ * 電腦畫面右上角直接顯示 6 位數配對碼，手機開 controller.html 輸入配對碼，
  * 透過 PeerJS WebRTC 把雙搖桿與按鈕狀態送進來，再轉成鍵盤事件控制遊戲。
  * 移除 index.html 那一行即可完全停用本功能。
  */
@@ -42,7 +42,8 @@
   var btn = document.createElement('button');
   btn.id = 'flyPcBtn';
   btn.type = 'button';
-  btn.textContent = '📱 手機搖桿';
+  btn.textContent = '配對碼 ------';
+  btn.title = '手機搖桿配對碼，點開看手機網址與連接狀態';
   document.body.appendChild(btn);
 
   var panel = document.createElement('div');
@@ -66,7 +67,7 @@
     statusEl.textContent = text;
     statusEl.style.color = connected ? '#4ade80' : '#fbbf24';
     btn.classList.toggle('on', !!connected);
-    btn.textContent = connected ? '📱 手機搖桿已連接' : '📱 手機搖桿';
+    btn.textContent = connected ? '📱 已連接 ' + code : '配對碼 ' + (code || '------');
   }
 
   // ---------- 鍵盤事件 ----------
@@ -233,6 +234,8 @@
     panel.style.display = opening ? 'block' : 'none';
     if (opening && !peer) startPeer();
   });
+  // 一進遊戲就產生配對碼，直接顯示在右上角按鈕上，不用先點開
+  startPeer();
   panel.querySelector('#flyPcClose').addEventListener('click', function () {
     panel.style.display = 'none';
   });
