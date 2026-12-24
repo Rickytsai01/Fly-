@@ -1164,6 +1164,7 @@
 
       const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.05, 65000);
       scene.add(camera);
+      if (window.__flyGame) window.__flyGame.camera = camera;
 
       const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x365314, 0.78);
       scene.add(hemiLight);
@@ -1935,6 +1936,10 @@
         worldPlaneGroup.add(door);
         cockpitProps.cabinDoor = door;
 
+        const attendant172 = createPassengerMesh(0x1e3a8a, false);
+        attendant172.position.set(-0.42, 0.25, -0.22);
+        worldPlaneGroup.add(attendant172);
+        cockpitProps.attendant = attendant172;
         const paxColors = [0x0284c7, 0xdc2626, 0x059669];
         for (let i = 0; i < 3; i++) {
           const pax = createPassengerMesh(paxColors[i], i === 0);
@@ -2092,8 +2097,19 @@
           step.position.set(-0.45 + ratio * 0.45, 0.16 + ratio * 0.58, 0.85 - ratio * 0.85);
           stairGroup.add(step);
         }
+        // 空橋：覆蓋式橋身由登機梯頂端接至艙門
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 1.15), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 }));
+        bridge.position.set(-0.18, 0.82, -0.42); bridge.rotation.x = 0.18; bridge.castShadow = true;
+        stairGroup.add(bridge);
+        const bridgeWindow = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 1.0), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3 }));
+        bridgeWindow.position.set(-0.18, 0.9, -0.42); bridgeWindow.rotation.x = 0.18;
+        stairGroup.add(bridgeWindow);
         worldPlaneGroup.add(stairGroup);
         cockpitProps.stairTruck = stairGroup;
+        const attendant737 = createPassengerMesh(0x1e3a8a, false);
+        attendant737.position.set(-0.52, 0.74, -2.0);
+        worldPlaneGroup.add(attendant737);
+        cockpitProps.attendant = attendant737;
 
         const colors = [0x0284c7, 0xdc2626, 0x059669, 0x7c3aed, 0xd97706];
         for (let i = 0; i < 16; i++) {
@@ -2341,6 +2357,7 @@
         document.getElementById('boardingBanner').classList.add('hidden');
         if (cockpitProps.stairTruck) cockpitProps.stairTruck.visible = false;
         cockpitProps.passengers.forEach(p => { p.mesh.visible = false; });
+        if (cockpitProps.attendant) cockpitProps.attendant.visible = false;
         activateFlightControlsImmediately();
         SoundEngine.playTone(523.25, 0.16, 'sine', 0.25);
         setTimeout(() => SoundEngine.playTone(659.25, 0.24, 'sine', 0.25), 130);
@@ -2357,6 +2374,7 @@
         document.getElementById('btnSkipBoarding').classList.add('hidden');
         if (cockpitProps.stairTruck) cockpitProps.stairTruck.visible = false;
         cockpitProps.passengers.forEach(p => { p.mesh.visible = false; });
+        if (cockpitProps.attendant) cockpitProps.attendant.visible = false;
         activateFlightControlsImmediately();
         showNavToast(`🛞 ${dep.name} 滑行練習：飛機在簡化滑行道、引擎怠速待命。沿黃色中心線前進，於場內出口轉入跑道；此路線不是官方機場滑行圖。目的地：${arr.code}`);
       }
@@ -2383,6 +2401,7 @@
         document.getElementById('boardingBanner').classList.add('hidden');
         if (cockpitProps.stairTruck) cockpitProps.stairTruck.visible = false;
         cockpitProps.passengers.forEach(p => { p.mesh.visible = false; });
+        if (cockpitProps.attendant) cockpitProps.attendant.visible = false;
         activateFlightControlsImmediately();
         SoundEngine.playTone(523.25, 0.18, 'sine', 0.25);
         setTimeout(() => SoundEngine.playTone(659.25, 0.28, 'sine', 0.25), 140);
@@ -2722,8 +2741,20 @@
               p.mesh.position.set(THREE.MathUtils.lerp(p.startX, p.doorX, localT), THREE.MathUtils.lerp(0, 0.25, Math.max(0, (localT - 0.75) * 4)), THREE.MathUtils.lerp(p.startZ, p.doorZ, localT));
             }
             p.mesh.visible = state.phase === 'BOARDING' ? (localT < 0.98) : (localT > 0.02);
+            // 走路擺動：移動中的旅客左右輕晃
+            p.mesh.rotation.z = (localT > 0.02 && localT < 0.98) ? Math.sin(performance.now() * 0.012 + p.delay * 20) * 0.09 : 0;
           });
 
+          // 登機尾聲：關艙門、空橋/登機梯收回、拖車推出一小段（視覺）
+          if (state.phase === 'BOARDING') {
+            const tail = Math.max(0, (state.boardingProgress - 0.9) / 0.1);
+            if (cockpitProps.cabinDoor) cockpitProps.cabinDoor.rotation.y = -tail * 1.2;
+            if (cockpitProps.stairTruck) cockpitProps.stairTruck.position.x = -0.55 - tail * 0.9;
+            if (cockpitProps.attendant) cockpitProps.attendant.visible = tail < 0.5;
+            const push = Math.max(0, (state.boardingProgress - 0.94) / 0.06) * 0.8;
+            worldPlaneGroup.position.x = state.pos.x + Math.sin(state.heading) * -push;
+            worldPlaneGroup.position.z = state.pos.z + Math.cos(state.heading) * push;
+          }
           const camOffset = new THREE.Vector3(-2.6, 1.35, 1.8);
           camOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), -state.heading);
           camera.position.copy(worldPlaneGroup.position).add(camOffset);
@@ -2741,9 +2772,16 @@
         if (state.phase !== 'FLIGHT') {
           cockpitGroup.visible = false;
           worldPlaneGroup.visible = false;
-          const t = performance.now() * 0.0001;
-          camera.position.set(Math.cos(t) * 7500, 520, 5500 + Math.sin(t) * 7500);
-          camera.lookAt(0, 110, 6000);
+          const introOrbit = window.__flyIntroOrbit;
+          if (introOrbit && introOrbit.active) {
+            camera.position.set(introOrbit.centerX + Math.cos(introOrbit.angle) * introOrbit.radius,
+              introOrbit.height, introOrbit.centerZ + Math.sin(introOrbit.angle) * introOrbit.radius);
+            camera.lookAt(introOrbit.centerX, introOrbit.lookY, introOrbit.centerZ);
+          } else {
+            const t = performance.now() * 0.0001;
+            camera.position.set(Math.cos(t) * 7500, 520, 5500 + Math.sin(t) * 7500);
+            camera.lookAt(0, 110, 6000);
+          }
           return;
         }
 
@@ -5561,5 +5599,6 @@
   </div>
 
   <script src="phone-controller.js"></script>
+  <script src="intro-sequence.js"></script>
 </body>
 </html>
