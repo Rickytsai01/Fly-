@@ -1120,10 +1120,10 @@
             float silver=pow(lightFacing,5.0)*0.30;
             vec3 cloudCol=mix(vec3(0.27,0.34,0.43),vec3(0.91,0.95,1.0),0.55+silver);
             cloudCol*=0.72+0.38*max(d.y,0.0);
-            gl_FragColor=vec4(cloudCol,cloud*0.78);
+            gl_FragColor=vec4(cloudCol,cloud*0.55);
           }`
       });
-      const cloudDome = new THREE.Mesh(new THREE.SphereGeometry(7900, 48, 32), cloudMaterial);
+      const cloudDome = new THREE.Mesh(new THREE.SphereGeometry(7900, 64, 40), cloudMaterial);
       cloudDome.frustumCulled = false;
       skyScene.add(cloudDome);
       const skyDisplay = skyDome.clone();
@@ -1351,7 +1351,7 @@
           for (let p = 0; p < puffs; p++) {
             const m = new THREE.Mesh(puffGeo, puffMat);
             m.position.set((Math.random() - 0.5) * 160, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 160);
-            m.scale.set(1.1 + Math.random() * 1.4, 0.5 + Math.random() * 0.4, 1.1 + Math.random() * 1.3);
+            m.scale.set(1.1 + Math.random() * 1.4, 0.75 + Math.random() * 0.5, 1.1 + Math.random() * 1.3);
             cluster.add(m);
           }
           cluster.position.set(cx, cy, cz);
@@ -1396,7 +1396,7 @@
 
       function buildAirport(ap) {
         const group = new THREE.Group();
-        group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0) + 0.04, ap.z + (ap.rwyCenterOffsetZ || 0));
+        group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0) + 0.3, ap.z + (ap.rwyCenterOffsetZ || 0)); group.renderOrder = 3;
         group.rotation.y = -ap.rwyHeading * Math.PI / 180;
         const taxiwayWidth = Math.max(2.4, ap.rwyWidth * 0.44);
         const taxiwayOffset = ap.rwyWidth * 0.5 + 5;
@@ -1582,6 +1582,7 @@
           bridge.castShadow = true;
           group.add(bridge);
         }
+        group.traverse(o=>{ if(o.isMesh) o.renderOrder = 3; });
         scene.add(group);
       }
 
@@ -1962,12 +1963,12 @@
 
         const propGroup = new THREE.Group();
         propGroup.position.set(0, -0.26, -1.46);
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.055, 0.015), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.035, 0.012), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
         propGroup.add(blade);
         cockpitGroup.add(propGroup);
         cockpitProps.propeller = propGroup;
 
-        const blurDisc = new THREE.Mesh(new THREE.CircleGeometry(0.58, 28), new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+        const blurDisc = new THREE.Mesh(new THREE.CircleGeometry(0.58, 28), new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false }));
         blurDisc.position.set(0, -0.26, -1.48);
         cockpitGroup.add(blurDisc);
         cockpitProps.propBlur = blurDisc;
@@ -4239,11 +4240,14 @@
       window.addEventListener('mouseup', () => { thrMouseDown = false; });
 
       document.querySelectorAll('.thr-preset').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (state.autopilot || state.manualInputRearmRequired || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+        const applyPreset = () => {
+          if (state.autopilot || state.isLayoutEditing || state.unpoweredDive || state.fuelPct <= 0) return;
+          state.manualInputRearmRequired = false;
           state.throttle = Number(btn.dataset.thr) / 100;
           if (state.onGround && state.brake && state.throttle > 0.05) state.brake = false;
-        });
+        };
+        btn.addEventListener('pointerdown', applyPreset);
+        btn.addEventListener('click', applyPreset);
       });
 
       const bindHoldAction = (id, actionId) => {
@@ -4848,8 +4852,8 @@
       let fpsSampleFrames=0, fpsSampleStart=performance.now(), currentFps=0, lastAdaptiveChange=0;
       const graphicsProfiles={
         performance:{dpr:isMobileDevice?0.85:1.0,shadow:isMobileDevice?512:1024,shadowEnabled:true,exposure:1.0},
-        balanced:{dpr:isMobileDevice?1.0:1.25,shadow:isMobileDevice?768:1536,shadowEnabled:true,exposure:1.0},
-        quality:{dpr:isMobileDevice?1.15:1.65,shadow:isMobileDevice?1024:2048,shadowEnabled:true,exposure:1.0}
+        balanced:{dpr:isMobileDevice?1.0:1.15,shadow:isMobileDevice?768:1536,shadowEnabled:true,exposure:1.0},
+        quality:{dpr:isMobileDevice?1.15:1.5,shadow:isMobileDevice?1024:2048,shadowEnabled:true,exposure:1.0}
       };
       function applyGraphicsProfile(profileName, reason='manual'){
         const profile=graphicsProfiles[profileName]||graphicsProfiles.balanced;
@@ -4884,6 +4888,7 @@
       chooseInitialGraphicsProfile();
 
       let lastFrameTime = performance.now();
+      const _tmpSunVec = new THREE.Vector3(); const _tmpCamDir = new THREE.Vector3(); let _lastStrobe = null;
       let hudFrameCounter = 0;
       let shadowFrameCounter = 0;
 
@@ -4898,14 +4903,16 @@
         skyDisplay.position.copy(camera.position);
         cloudDisplay.position.copy(camera.position);
         if(solarGlare.visible){
-          const sunVector=sunLight.position.clone().normalize();
+          const sunVector=_tmpSunVec.copy(sunLight.position).normalize();
           solarGlare.position.copy(camera.position).addScaledVector(sunVector,3600);
           solarGlare.quaternion.copy(camera.quaternion);
-          const facing=Math.max(0,camera.getWorldDirection(new THREE.Vector3()).dot(sunVector));
+          const facing=Math.max(0,camera.getWorldDirection(_tmpCamDir).dot(sunVector));
           solarGlare.material.opacity=0.08+facing*0.52;
         }
-        if(worldPlaneGroup) worldPlaneGroup.traverse(o=>{if(o.userData && o.userData.navLamp && o.material && o.material.color && o.material.color.getHex()===0xffffff) o.visible=strobeOn;});
-        if(cockpitGroup) cockpitGroup.traverse(o=>{if(o.userData && o.userData.navLamp && o.material && o.material.color && o.material.color.getHex()===0xffffff) o.visible=strobeOn;});
+        if(strobeOn !== _lastStrobe){ _lastStrobe = strobeOn;
+          if(worldPlaneGroup) worldPlaneGroup.traverse(o=>{if(o.userData && o.userData.navLamp && o.material && o.material.color && o.material.color.getHex()===0xffffff) o.visible=strobeOn;});
+          if(cockpitGroup) cockpitGroup.traverse(o=>{if(o.userData && o.userData.navLamp && o.material && o.material.color && o.material.color.getHex()===0xffffff) o.visible=strobeOn;});
+        }
         for (let i = 0; i < animatedProps.length; i++) {
           const p = animatedProps[i];
           if (p.axis === 'y') p.obj.rotation.y += rawDt * p.speed;
@@ -4923,14 +4930,14 @@
           }
           const simDt=Math.min(rawDt,0.05)*state.simSpeed;
           state.physicsAccumulator = Math.min(2.0, state.physicsAccumulator + simDt);
-          const fixedStep=1/120; let steps=0;
-          while(state.physicsAccumulator>=fixedStep && steps<240){ updatePhysics(fixedStep / Math.max(1,state.simSpeed)); state.physicsAccumulator-=fixedStep; steps++; }
-          if(steps>=240) state.physicsAccumulator=0;
+          const fixedStep=1/60; let steps=0;
+          while(state.physicsAccumulator>=fixedStep && steps<120){ updatePhysics(fixedStep / Math.max(1,state.simSpeed)); state.physicsAccumulator-=fixedStep; steps++; }
+          if(steps>=120) state.physicsAccumulator=0;
         }
         updateHighDetailTerrain(now);
         hudFrameCounter++;
-        if (++shadowFrameCounter % 12 === 0) updateShadowFrustum();
-        if (hudFrameCounter % 2 === 0 && (state.phase === 'FLIGHT' || state.phase === 'BOARDING')) {
+        if (++shadowFrameCounter % 30 === 0) updateShadowFrustum();
+        if (hudFrameCounter % 3 === 0 && (state.phase === 'FLIGHT' || state.phase === 'BOARDING')) {
           updateHudDynamic();
           updateCockpitDisplay();
         }
@@ -4951,7 +4958,7 @@
             if(next!==activeGraphicsProfile){applyGraphicsProfile(next,'auto');lastAdaptiveChange=now;}
           }
         }
-        updateGroundScale();
+        if (hudFrameCounter % 15 === 0) updateGroundScale();
         const desiredNear = state.phase !== 'FLIGHT' ? 2 : (state.cameraMode === 'chase' ? 1 : 0.2);
         if (Math.abs(camera.near - desiredNear) > 0.001) { camera.near = desiredNear; camera.updateProjectionMatrix(); }
         renderer.render(scene, camera);
@@ -4993,7 +5000,7 @@
           const i=r*w+c, v=samples[i], valid=v!==-32767;
           pos[i*3]=originX+(globalC+c)*TERRAIN_TILE_WORLD_STEP-1;
           pos[i*3+2]=originZ+(globalR+r)*TERRAIN_TILE_WORLD_STEP-1;
-          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],valid?Math.max(v/10,-0.7):-0.7);
+          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],valid?Math.max(v/10,-0.7):-0.7)-0.12;
           let hex=0x8f9560;
           if(!valid||v<0)hex=0x246d91; else if(v>3000)hex=0xe5e3dc; else if(v>1800)hex=0x77766e; else if(v>700)hex=0x315c3c; else if(v>250)hex=0x416f42; else if(v>80)hex=0x66834d;
           const rr=((hex>>16)&255)/255, gg=((hex>>8)&255)/255, bb=(hex&255)/255;
@@ -5009,7 +5016,7 @@
         geo.setAttribute('color',new THREE.BufferAttribute(col,3));
         geo.setIndex(new THREE.BufferAttribute(idx,1)); geo.computeVertexNormals();
         const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96,metalness:0,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
-        mesh.frustumCulled=false; mesh.receiveShadow=false; mesh.userData.tileKey=`${record.r}:${record.c}`;
+        mesh.frustumCulled=false; mesh.receiveShadow=false; mesh.renderOrder=0; mesh.userData.tileKey=`${record.r}:${record.c}`;
         terrainTileGroup.add(mesh);
         return mesh;
       }
@@ -5167,14 +5174,14 @@
         const cloudGroup=new THREE.Group();
         const puffGeo=new THREE.DodecahedronGeometry(75,1);
         const puffMat=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:0.78,depthWrite:false});
-        for(let i=0;i<52;i++){
+        for(let i=0;i<38;i++){
           const cluster=new THREE.Group();
           const cx=(Math.random()-0.5)*30000, cz=-9000+Math.random()*33000, cy=280+Math.random()*260;
           const count=3+Math.floor(Math.random()*4);
           for(let j=0;j<count;j++){
             const puff=new THREE.Mesh(puffGeo,puffMat);
             puff.position.set((Math.random()-0.5)*190,(Math.random()-0.5)*34,(Math.random()-0.5)*190);
-            puff.scale.set(0.75+Math.random()*0.8,0.38+Math.random()*0.28,0.75+Math.random()*0.8);
+            puff.scale.set(0.75+Math.random()*0.8,0.62+Math.random()*0.4,0.75+Math.random()*0.8);
             cluster.add(puff);
           }
           cluster.position.set(cx,cy,cz); cloudGroup.add(cluster);
@@ -5190,8 +5197,8 @@
         if(w<2 || h<2 || data.elevation.length!==w*h) return false;
         // Keep the full source grid for accurate ground-height queries, but reduce
         // rendered vertices on phones / low-memory integrated GPUs.
-        const renderW=Math.min(w,likelyLowPower?320:640);
-        const renderH=Math.min(h,likelyLowPower?800:1600);
+        const renderW=Math.min(w,likelyLowPower?256:480);
+        const renderH=Math.min(h,likelyLowPower?640:1200);
         const geo=new THREE.PlaneGeometry(1,1,renderW-1,renderH-1); geo.rotateX(-Math.PI/2);
         const p=geo.attributes.position, colors=[];
         const xMin=data.bounds.xMin, xMax=data.bounds.xMax, zMin=data.bounds.zMin, zMax=data.bounds.zMax;
@@ -5292,12 +5299,12 @@
           const x=ap.x+pos.getX(i),z=ap.z+pos.getZ(i);
           let ground=sampleOverviewElevation(data,x,z);
           if(!Number.isFinite(ground))ground=getProceduralTerrainGroundHeightWorld(x,z);
-          pos.setXYZ(i,x,flattenAirportHeight(x,z,ground)+0.02,z);
+          pos.setXYZ(i,x,flattenAirportHeight(x,z,ground)-0.05,z);
         }
         // PlaneGeometry is north-up after the -90 degree X rotation; preserve its UVs.
         pos.needsUpdate=true;geo.computeVertexNormals();
         const mat=new THREE.MeshStandardMaterial({map:texture,roughness:1,metalness:0,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-        const patch=new THREE.Mesh(geo,mat);patch.name=`NLSC orthophoto ${ap.code}`;patch.frustumCulled=false;patch.receiveShadow=true;patch.renderOrder=1;
+        const patch=new THREE.Mesh(geo,mat);patch.name=`NLSC orthophoto ${ap.code}`;patch.frustumCulled=false;patch.receiveShadow=false;patch.renderOrder=1;
         airportOrthophotoGroup.add(patch);
       }
       function loadAirportOrthophotoPatches(data){
@@ -5326,7 +5333,7 @@
           if(cls===1&&tn<max){const ht=(4+((i*17)%210)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht/2,z); dummy.scale.set(ht*.24,ht,ht*.24); dummy.rotation.y=(i*2.399)%6.283; dummy.updateMatrix(); trees.setMatrixAt(tn++,dummy.matrix);}
           else if(cls===2&&sn<max){const ht=(0.5+((i*11)%25)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht*.45,z); dummy.scale.set(ht*.7,ht*.45,ht*.7); dummy.rotation.y=(i*1.71)%6.283; dummy.updateMatrix(); shrubs.setMatrixAt(sn++,dummy.matrix);}
         }
-        trees.count=tn; shrubs.count=sn; trees.castShadow=true; shrubs.castShadow=true; scene.add(trees); scene.add(shrubs);
+        trees.count=tn; shrubs.count=sn; trees.castShadow=false; shrubs.castShadow=false; scene.add(trees); scene.add(shrubs);
       }
       function buildDataDrivenBuildings(data) {
         if(!Array.isArray(data.buildings)||!data.buildings.length)return;
@@ -5334,7 +5341,7 @@
         const list=data.buildings.slice(0,buildingLimit), geo=new THREE.BoxGeometry(1,1,1), mat=new THREE.MeshStandardMaterial({color:0xb8b5ad,roughness:.92});
         const mesh=new THREE.InstancedMesh(geo,mat,list.length), dummy=new THREE.Object3D(); mesh.frustumCulled=false; let n=0;
         for(const b of list){ if(!Number.isFinite(b.x)||!Number.isFinite(b.z))continue; const w=Math.max(0.4,Math.min(9,b.w||1.2)), d=Math.max(0.4,Math.min(9,b.d||1.2)), hgt=Math.max(0.3,Math.min(18,(b.h||9)/WORLD_TO_M)); dummy.position.set(b.x,hgt/2+(b.ground||0),b.z); dummy.scale.set(w,hgt,d); dummy.rotation.y=b.rot||0; dummy.updateMatrix(); mesh.setMatrixAt(n++,dummy.matrix); }
-        mesh.count=n; mesh.castShadow=true; mesh.receiveShadow=true; scene.add(mesh);
+        mesh.count=n; mesh.castShadow=false; mesh.receiveShadow=false; scene.add(mesh);
       }
       function updateGroundScale() {
         const panel=document.getElementById('groundScalePanel'), bar=document.getElementById('groundScaleBar'), label=document.getElementById('groundScaleLabel');

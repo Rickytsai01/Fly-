@@ -8,14 +8,14 @@
   // ---------- 天氣資訊牌（ISA 溫度/氣壓/密度高度 + 風況） ----------
   var style = document.createElement('style');
   style.textContent =
-    '#flyWxBadge{position:fixed;left:14px;bottom:14px;z-index:35;padding:8px 12px;border-radius:12px;' +
+    '#flyWxBadge{position:fixed;left:14px;bottom:92px;z-index:60;padding:8px 12px;border-radius:12px;' +
     'background:rgba(2,6,23,.78);color:#e2e8f0;font:600 12px/1.5 system-ui,sans-serif;' +
     'border:1px solid rgba(56,189,248,.45);pointer-events:none;display:none;max-width:calc(100vw - 28px)}' +
     '#flyTrafficWarn{position:fixed;left:50%;top:196px;transform:translateX(-50%);z-index:35;' +
     'padding:8px 14px;border-radius:999px;background:rgba(69,10,10,.85);color:#fecaca;' +
     'font:700 13px system-ui,sans-serif;border:1px solid rgba(248,113,113,.7);pointer-events:none;' +
     'display:none;max-width:calc(100vw - 24px);text-align:center}' +
-    '@media (max-height:480px){#flyWxBadge{display:none!important}}';
+    '@media (max-height:480px){#flyWxBadge{bottom:64px;font-size:11px;padding:6px 9px}}';
   document.head.appendChild(style);
   var wx = document.createElement('div');
   wx.id = 'flyWxBadge';
@@ -30,9 +30,11 @@
 
   setInterval(function () {
     var st = state();
-    if (!st || st.phase !== 'FLIGHT' || !window.FlightPhysics) { wx.style.display = 'none'; return; }
+    if (!st || st.phase !== 'FLIGHT') { wx.style.display = 'none'; return; }
     var altM = Math.max(0, (st.pos.y || 0) * 10);
-    var isa = window.FlightPhysics.isaAtmosphere(altM, st.isaDeltaC != null ? st.isaDeltaC : 8);
+    var isa = window.FlightPhysics && window.FlightPhysics.isaAtmosphere
+      ? window.FlightPhysics.isaAtmosphere(altM, st.isaDeltaC != null ? st.isaDeltaC : 8)
+      : { temperatureC: 15 + (st.isaDeltaC || 0) - altM * 0.0065, pressureHpa: 1013.25 * Math.pow(Math.max(0.1, 1 - altM / 44330), 5.255), densityAltitudeM: altM };
     wx.textContent = '🌡️ 外界溫度 ' + isa.temperatureC.toFixed(0) + '°C（ISA' +
       ((st.isaDeltaC || 0) >= 0 ? '+' : '') + (st.isaDeltaC || 0).toFixed(0) + '）｜氣壓 ' +
       isa.pressureHpa.toFixed(0) + ' hPa｜密度高度 ' + Math.round(isa.densityAltitudeM) + ' m｜風 ' +
@@ -42,6 +44,7 @@
 
   // ---------- 3D 補完：地勤車輛 / AI 交通機 / 停機坪細節 ----------
   var built = false;
+  var detailGroups = [];
   var vehicles = [];
   var traffic = [];
 
@@ -125,6 +128,7 @@
       }
     });
     scene.add(group);
+    detailGroups.push({ group: group, ap: ap });
 
     // 地勤車輛：沿平行滑行道來回（引導車/行李車/油罐車）
     var kinds = [
@@ -190,17 +194,25 @@
   }
 
   var last = performance.now();
+  var lastTick = 0;
   var warnUntil = 0;
   function tick(now) {
     requestAnimationFrame(tick);
-    var dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
+    if (now - lastTick < 33) return; // 約 30fps 更新即可，省效能
+    var dt = Math.min(0.1, (now - last) / 1000);
+    last = now; lastTick = now;
+    // 機場座標/高度在地圖資料載入後才更新，設施群組跟著同步位置
+    detailGroups.forEach(function (d) {
+      d.group.position.set(d.ap.x + (d.ap.rwyCenterOffsetX || 0), (d.ap.groundY || 0) + 0.3, d.ap.z + (d.ap.rwyCenterOffsetZ || 0));
+    });
     if (!built && !build()) return;
     var st = state();
     if (!st) return;
     var t = now / 1000;
 
     vehicles.forEach(function (v) {
+      if (st.pos && Math.hypot(st.pos.x - v.ap.x, st.pos.z - v.ap.z) > 2600) { v.mesh.visible = false; return; }
+      v.mesh.visible = true;
       var cycle = (t * v.speed / (v.range * 2) + v.phase) % 2;
       var f = cycle < 1 ? cycle : 2 - cycle;
       var lz = -v.range + f * v.range * 2;

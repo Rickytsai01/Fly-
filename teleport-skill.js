@@ -78,6 +78,16 @@
       var start = performance.now();
       var DURATION = 1250;
       var midpointDone = false;
+      var finished = false;
+      function finish() {
+        if (finished) return;
+        finished = true;
+        if (!midpointDone) { midpointDone = true; if (onMidpoint) onMidpoint(); }
+        canvas.style.display = 'none';
+        resolve();
+      }
+      // 保險：rAF 被節流或主迴圈卡住時，計時器仍保證傳送完成、狀態結束
+      setTimeout(finish, DURATION + 400);
 
       function frame(now) {
         var t = Math.min(1, (now - start) / DURATION); // 0~1
@@ -109,7 +119,7 @@
           ctx.strokeStyle = layer === 0 ? 'rgba(34,211,238,0.95)' : 'rgba(103,232,249,0.65)';
           ctx.lineWidth = 7 - layer * 2;
           ctx.shadowColor = '#22d3ee';
-          ctx.shadowBlur = 24;
+          ctx.shadowBlur = 10;
           ctx.stroke();
         }
         ctx.shadowBlur = 0;
@@ -135,8 +145,9 @@
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
 
+        if (finished) return;
         if (t < 1) requestAnimationFrame(frame);
-        else { canvas.style.display = 'none'; resolve(); }
+        else finish();
       }
       requestAnimationFrame(frame);
     });
@@ -160,6 +171,8 @@
     }
     casting = true;
     lastCastAt = Date.now();
+    // 最終保險：任何情況下 3 秒內結束 casting，避免按鈕卡在「傳送中…」
+    setTimeout(function () { if (casting) { casting = false; updateBtn(); } }, 3000);
     updateBtn();
     playAnimation(function () {
       var distWorld = DISTANCE_KM * 1000 * M_TO_WORLD;
