@@ -16,10 +16,10 @@
 
   var style = document.createElement('style');
   style.textContent =
-    '#flyGoalBadge{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9998;display:none;' +
+    '#flyGoalBadge{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:35;max-width:calc(100vw - 24px);text-align:center;display:none;' +
     'padding:8px 18px;border-radius:999px;background:rgba(2,6,23,.88);color:#bbf7d0;' +
     'font:700 15px system-ui;border:1px solid rgba(34,197,94,.8);box-shadow:0 4px 18px rgba(0,0,0,.35)}' +
-    '#flyGoalFx{position:fixed;inset:0;z-index:9997;pointer-events:none;display:none}';
+    '#flyGoalFx{position:fixed;inset:0;z-index:34;pointer-events:none;display:none}';
   document.head.appendChild(style);
 
   var badge = document.createElement('div');

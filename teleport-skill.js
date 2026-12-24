@@ -19,12 +19,12 @@
   // ---------- UI ----------
   var style = document.createElement('style');
   style.textContent =
-    '#flyTpBtn{position:fixed;right:14px;top:58px;z-index:9998;padding:10px 14px;border-radius:999px;' +
+    '#flyTpBtn{position:fixed;right:14px;top:60px;z-index:35;padding:10px 14px;border-radius:999px;' +
     'border:1px solid rgba(34,211,238,.7);background:rgba(2,6,23,.85);color:#a5f3fc;font:600 14px system-ui;' +
     'cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.35)}' +
     '#flyTpBtn:disabled{opacity:.45;cursor:default}' +
-    '#flyTpFx{position:fixed;inset:0;z-index:9997;pointer-events:none;display:none}' +
-    '#flyTpMsg{position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:9998;display:none;' +
+    '#flyTpFx{position:fixed;inset:0;z-index:34;pointer-events:none;display:none}' +
+    '#flyTpMsg{position:fixed;left:50%;top:158px;transform:translateX(-50%);z-index:35;max-width:calc(100vw - 24px);text-align:center;display:none;' +
     'padding:10px 20px;border-radius:999px;background:rgba(2,6,23,.85);color:#a5f3fc;' +
     'font:700 18px system-ui;border:1px solid rgba(34,211,238,.7)}';
   document.head.appendChild(style);
