@@ -154,6 +154,10 @@
       showMsg('開始飛行後才能施放傳送技能');
       return;
     }
+    if (gameState.onGround) {
+      showMsg('還沒離地，先起飛再施放傳送');
+      return;
+    }
     casting = true;
     lastCastAt = Date.now();
     updateBtn();
