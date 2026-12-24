@@ -162,12 +162,18 @@
   function projectMarkers(els) {
     var game = window.__flyGame;
     if (!game || !game.camera || typeof THREE === 'undefined') return;
+    var placed = [];
     els.forEach(function (item) {
       var v = new THREE.Vector3(item.x, 60, item.z).project(game.camera);
       var offscreen = v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.05;
       item.el.style.display = offscreen ? 'none' : 'block';
+      if (offscreen) return;
       var px = (v.x * 0.5 + 0.5) * window.innerWidth;
       var py = (-v.y * 0.5 + 0.5) * window.innerHeight;
+      // 標籤避讓：桃園/松山、高雄/台東等相近標籤重疊時，垂直錯開（圓點位置不動，仍貼真實座標）
+      var w = 120, h = 40, guard = 0;
+      while (guard++ < 8 && placed.some(function (q) { return Math.abs(q.x - px) < w && Math.abs(q.y - py) < h; })) py -= h;
+      placed.push({ x: px, y: py });
       item.el.style.left = px + 'px';
       item.el.style.top = py + 'px';
     });

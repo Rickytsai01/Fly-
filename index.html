@@ -1380,6 +1380,7 @@
         // 澎湖群島：用多島輪廓取代圓形 blob。他的 DEM 未涵蓋澎湖，
         // 以下為依澎湖真實群島相對位置（馬公本島、白沙、西嶼、跨海大橋、
         // 吉貝、目斗嶼、望安、七美）程序化描繪的島嶼輪廓，非實測岸線。
+        // 比例與台灣島一致：1 世界單位=10m 真實比例，不放大；群島南北跨度約 41km。
         const mzg = AIRPORTS.find(a => a.code === 'MZG');
         const islandMat = new THREE.MeshStandardMaterial({ color: 0x6b8f3e, roughness: 0.95 });
         const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a7568, roughness: 0.95 });
@@ -1394,6 +1395,11 @@
           mesh.position.set(cx, Math.min(height, 2.2), cz); // 頂面不超過 2.2，避免島面高過機場跑道形成底座方塊
           mesh.receiveShadow = true;
           scene.add(mesh);
+          // 沙灘色海岸描邊：真實比例下島嶼形狀仍可辨認，不放大島嶼
+          const edgePts = points.map(pt => new THREE.Vector3(cx + pt[0], Math.min(height, 2.2) + 0.15, cz + pt[1]));
+          const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(edgePts),
+            new THREE.LineBasicMaterial({ color: 0xe3cf9a }));
+          scene.add(edge);
           return mesh;
         }
         // 馬公本島（機場所在，形狀不規則、東南有半島）
@@ -5462,10 +5468,14 @@
           p.setX(vi,x); p.setZ(vi,z); p.setY(vi,flattenAirportHeight(x,z,elev<=0?-2.6:Math.max(elev/10,0.14))); // 海域頂點沉到海面下、沙灘高於海面，海岸外圍不閃
           const hasLandcover=Number(data.metadata?.landcoverTileCount||0)>0; const lc=hasLandcover?(data.landcover?.[i]??0):0; const c=new THREE.Color();
           // Land-cover codes: 1 forest, 2 shrub/grass, 3 agriculture, 4 built-up, 5 water, 6 bare/rock.
-          if(lc===1)c.setHex(0x174b2c); else if(lc===2)c.setHex(0x56834b); else if(lc===3)c.setHex(0x8c9a48); else if(lc===4)c.setHex(0x777b7e); else if(lc===5)c.setHex(0x247eaa); else if(lc===6)c.setHex(0x77736c);
-          else if(elev<=0)c.setHex(0x1d6f96); else if(elev<=4)c.setHex(0xd8c690); // 海岸線：水面與沙灘帶（依他的 DEM 高程）
-          if(lc===5 && elev>4)c.setHex(0x9a9b62); // 內陸土地覆蓋水判定不著湖色，避免台中北部內陸湖
-          else if(elev>3000)c.setHex(0xe8e7df); else if(elev>1800)c.setHex(0x66645a); else if(elev>500)c.setHex(0x245c36); else if(elev>80)c.setHex(0x56804a); else c.setHex(0x9a9b62);
+          // 海岸線著色（單一 if/else 鏈）：海域深藍、沙灘帶淺黃、低地平原飽和綠，
+          // 陸海對比清楚。舊版第二組 if/else 會把海與沙灘色覆蓋成平原色，海岸線因此不見。
+          if(elev<=0)c.setHex(0x0b5e83);
+          else if(elev<=4)c.setHex(0xe3cf9a);
+          else if(lc===1)c.setHex(0x174b2c); else if(lc===2)c.setHex(0x4c7a3f); else if(lc===3)c.setHex(0x7d9b3a);
+          else if(lc===4)c.setHex(0x8a8f7a); else if(lc===6)c.setHex(0x77736c);
+          else if(elev>3000)c.setHex(0xe8e7df); else if(elev>1800)c.setHex(0x5d6b52);
+          else if(elev>500)c.setHex(0x1e5c33); else if(elev>80)c.setHex(0x3f7d3a); else c.setHex(0x6f9e3f);
           // Subtle analytical hillshade from neighbouring DTM samples, not a painted mountain texture.
           const gx=(elevAt(srcRow,srcCol+1)-elevAt(srcRow,srcCol-1))/(2*dxMeters);
           const gz=(elevAt(srcRow+1,srcCol)-elevAt(srcRow-1,srcCol))/(2*dzMeters);
@@ -5521,9 +5531,15 @@
               for (let pxx = 0; pxx < cv.width; pxx++) {
                 const gcol = Math.min(gw-1, Math.floor(pxx / cv.width * gw));
                 const elev = Number(data.elevation[grow*gw+gcol]) || 0;
-                if (elev <= 10) continue;
                 const o = (py * cv.width + pxx) * 4, r = px[o], g = px[o+1], bl = px[o+2];
-                if (bl > 120 && bl > r + 35 && bl >= g) { px[o] = 150; px[o+1] = 160; px[o+2] = 110; }
+                if (elev <= 0) { px[o] = 120; px[o+1] = 185; px[o+2] = 220; continue; } // 海域：底圖淺色長方形改海藍，與陸地分界清楚
+                if (elev <= 4) { px[o] = 240; px[o+1] = 225; px[o+2] = 180; continue; } // 沙灘帶描邊
+                if (bl > 120 && bl > r + 35 && bl >= g) { px[o] = 150; px[o+1] = 170; px[o+2] = 105; continue; } // 內陸藍色水庫改陸地色
+                // 陸地：提高飽和與對比，避免官方底圖偏白把平原洗成淺色
+                const lum = (r + g + bl) / 3;
+                px[o] = Math.max(0, Math.min(255, lum + (r - lum) * 1.7));
+                px[o+1] = Math.max(0, Math.min(255, lum + (g - lum) * 1.7));
+                px[o+2] = Math.max(0, Math.min(255, lum + (bl - lum) * 1.7));
               }
             }
             cx2.putImageData(id, 0, 0);
@@ -5537,7 +5553,7 @@
             uv.setXY(i,(x-b.xMin)/(b.xMax-b.xMin),1-(z-b.zMin)/(b.zMax-b.zMin));
           }
           uv.needsUpdate=true;
-          mesh.material.map=tex; mesh.material.color.setHex(0xb9c8ae); mesh.material.vertexColors=true; // 官方電子地圖底色偏白，與地形色相乘避免高空俯瞰整片發白
+          mesh.material.map=tex; mesh.material.color.setHex(0xffffff); mesh.material.vertexColors=true; // 官方電子地圖底色偏白，與地形色相乘避免高空俯瞰整片發白
           mesh.material.needsUpdate=true;
           officialMapLayerStatus='已載入內政部國土測繪中心臺灣通用電子地圖';
           const el=document.getElementById('mapDataStatus');if(el){el.textContent='地理資料：20m DTM＋官方臺灣底圖';el.title=officialMapLayerStatus;el.style.color='#86efac';}
