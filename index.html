@@ -888,6 +888,13 @@
         return result;
       }
 
+      // 地面接觸高度：跑道範圍內以跑道面（groundY + 0.03）為準，
+      // 避免碰撞取樣高度與跑道顯示高度不一致，讓跑道切穿機身。
+      function getGroundSurfaceHeightWorld(x, z) {
+        const rwy = checkIfOnRunway(x, z);
+        if (rwy && Number.isFinite(rwy.groundY)) return rwy.groundY + 0.03;
+        return getTerrainGroundHeightWorld(x, z);
+      }
       function getFlightControlAuthority() {
         return state.autopilot ? 'AUTOPILOT' : 'MANUAL';
       }
@@ -945,7 +952,9 @@
       };
       // 供傳送技能、無敵區域等外掛模組使用
       window.__flyState = state;
-      window.__flyGame = { state: state, getAirport: getAirport, showMissionResult: showMissionResult };
+      window.__flyGame = { state: state, getAirport: getAirport, showMissionResult: showMissionResult,
+        getTerrainGroundHeightWorld: function(x, z) { return getTerrainGroundHeightWorld(x, z); },
+        refreshTerrainAt: function() { terrainTileLastCenter = ''; terrainTileLastUpdate = 0; updateHighDetailTerrain(performance.now()); } };
 
       const SoundEngine = {
         ctx: null, masterGain: null, engineOsc1: null, engineOsc2: null, engineGain: null, noiseGain: null, filterNode: null,
@@ -1396,7 +1405,7 @@
 
       function buildAirport(ap) {
         const group = new THREE.Group();
-        group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0) + 0.3, ap.z + (ap.rwyCenterOffsetZ || 0)); group.renderOrder = 3;
+        group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0), ap.z + (ap.rwyCenterOffsetZ || 0)); group.renderOrder = 3;
         group.rotation.y = -ap.rwyHeading * Math.PI / 180;
         const taxiwayWidth = Math.max(2.4, ap.rwyWidth * 0.44);
         const taxiwayOffset = ap.rwyWidth * 0.5 + 5;
@@ -3276,7 +3285,7 @@
         state.speed = physicsStep.speedMs / FlightPhysics.KNOT_TO_MS;
 
         if (state.onGround) {
-          state.pos.y = getTerrainGroundHeightWorld(state.pos.x, state.pos.z) + spec.eyeHeight;
+          state.pos.y = getGroundSurfaceHeightWorld(state.pos.x, state.pos.z) + spec.eyeHeight;
           state.vsFpm = 0;
           state.verticalSpeedMs = 0;
           if (state.speed >= spec.liftoffKts && physicsStep.liftN >= spec.massKg * FlightPhysics.G * 1.02) {
@@ -3355,7 +3364,7 @@
           if (obj.userData?.touchdownStrut) { obj.scale.y = 1 - state.gearCompression * 0.22; obj.position.y = obj.userData.baseY - state.gearCompression * 0.025; }
         });
 
-        const groundContactY = getTerrainGroundHeightWorld(state.pos.x, state.pos.z) + spec.eyeHeight;
+        const groundContactY = getGroundSurfaceHeightWorld(state.pos.x, state.pos.z) + spec.eyeHeight;
         if (!state.onGround && state.liftoffGraceTimer <= 0 && state.pos.y <= groundContactY) {
           const touchdownVs = state.vsFpm;
           const touchdownRoll = Math.abs(state.roll);
