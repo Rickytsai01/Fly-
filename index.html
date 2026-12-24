@@ -4309,12 +4309,14 @@
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
         if (e.repeat && isActionPressed('toggleAp')) { state.keys[e.code] = false; return; }
         if (state.autopilot && state.phase === 'FLIGHT') {
+          // 自動駕駛中仍可關閉自動駕駛與更改倍速（Tab），其餘手動操作擋下
           if (!wasPressed && isActionPressed('toggleAp')) toggleAutopilot();
+          else if (!wasPressed && isActionPressed('cycleSimSpeed')) cycleSimSpeed();
           else state.keys[e.code] = false;
           return;
         }
 
-        if (state.manualInputRearmRequired && KEY_ACTION_DEFS.some(def => !['toggleAp', 'cycleView', 'toggleMenu'].includes(def.id) && (userKeybinds[def.id] || def.defaults).includes(e.code))) {
+        if (state.manualInputRearmRequired && KEY_ACTION_DEFS.some(def => !['toggleAp', 'cycleView', 'toggleMenu', 'cycleSimSpeed'].includes(def.id) && (userKeybinds[def.id] || def.defaults).includes(e.code))) {
           state.keys[e.code] = false;
           return;
         }
@@ -4735,7 +4737,7 @@
       document.getElementById('btnSkipBoarding').addEventListener('click', () => { SoundEngine.init(); finishBoardingAndReadyForTakeoff(); });
       document.getElementById('btnOpenMenu').addEventListener('click', () => { if (!state.isLayoutEditing) openMenuModal(); });
       document.getElementById('btnResNext').addEventListener('click', () => { document.getElementById('resultModal').classList.add('hidden'); openMenuModal(); });
-      document.getElementById('btnSimSpeed').addEventListener('click', () => { if (!state.isLayoutEditing && !state.autopilot) cycleSimSpeed(); });
+      document.getElementById('btnSimSpeed').addEventListener('click', () => { if (!state.isLayoutEditing) cycleSimSpeed(); }); // 自動駕駛中也可更改倍速
       document.getElementById('btnAutopilot').addEventListener('click', () => { if (!state.isLayoutEditing) toggleAutopilot(); });
       document.getElementById('btnCameraView').addEventListener('click', () => { if (!state.isLayoutEditing) cycleCameraView(); });
 

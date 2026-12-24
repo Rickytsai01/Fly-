@@ -119,9 +119,13 @@
       // 絕對同步：直接把遊戲倍速設成搖桿顯示的值，不靠 Tab 步進。
       // 舊版只送一次 Tab，自動駕駛中遊戲端會擋下切換、或遊戲重置倍速後，
       // 兩邊就脫同步（搖桿 20x、遊戲 1x）。每包都校正，冪等不累積誤差。
+      // 只在搖桿倍速改變時套用（邊緣觸發）：若每包都校正，
+      // 電腦端 Tab/按鈕改的倍速會被搖桿舊值在 50ms 內蓋回去。
+      // 電腦端改倍速後會回傳同步搖桿顯示，兩邊仍一致。
+      var speedChanged = state.speed !== prevSpeed;
       prevSpeed = state.speed;
       var gs = window.__flyState;
-      if (gs && gs.simSpeed !== state.speed) {
+      if (speedChanged && gs && gs.simSpeed !== state.speed) {
         gs.simSpeed = state.speed;
         if (Array.isArray(gs.simSpeedOptions)) gs.speedOptionIndex = Math.max(0, gs.simSpeedOptions.indexOf(state.speed));
         var sb = document.getElementById('btnSimSpeed');
