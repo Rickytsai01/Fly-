@@ -66,6 +66,7 @@ for (const tile of terrain.tiles) {
   assert.match(tile.file, /^\d{3}_\d{3}\.bin$/, `invalid terrain tile name ${tile.file}`);
   const fullPath = path.resolve(terrainDir, tile.file);
   assert.equal(path.dirname(fullPath), terrainDir, `tile escapes terrain directory: ${tile.file}`);
+  if (tile.generatedFromOverview) continue; // DEM 整塊 nodata 圖磚由已填補概覽即時生成，無實體檔
   assert.ok(fs.existsSync(fullPath), `missing terrain tile ${tile.file}`);
   assert.equal(fs.statSync(fullPath).size, terrain.tileSize * terrain.tileSize * 2, `invalid binary size for ${tile.file}`);
 }

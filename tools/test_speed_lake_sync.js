@@ -23,9 +23,9 @@ const fill = eval('(' + m[0].replace('function fillInlandElevationHoles', 'funct
 const data = JSON.parse(fs.readFileSync(path.join(root, 'data/taiwan-map.json'), 'utf8'));
 const w = data.width;
 const holeBefore = data.elevation[370 * w + 338];
-assert(holeBefore <= 0, '中部洞中心原本應為零高程，實際 ' + holeBefore);
+assert(holeBefore > 500, 'DEM 資料已預先填補，洞中心應為山區高程，實際 ' + holeBefore);
 const filledCount = fill(data);
-assert(filledCount > 2000, '應填補 2000+ 格，實際 ' + filledCount);
+assert(filledCount === 0, '資料已填補，載入時不應再有內陸洞，實際 ' + filledCount);
 const holeAfter = data.elevation[370 * w + 338];
 assert(holeAfter > 500, '洞中心填補後應為山區高程，實際 ' + holeAfter);
 assert(data.elevation[10 * w + 10] <= 0 || data.elevation[0] <= 0, '外海不應被填成陸地');
