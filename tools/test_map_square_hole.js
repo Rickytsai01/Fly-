@@ -2,6 +2,12 @@
 const fs=require('fs'), assert=require('assert');
 const d=JSON.parse(fs.readFileSync('data/taiwan-map.json','utf8'));
 const w=d.width,h=d.height,e=d.elevation;
+// 遊戲載入時先 fillInlandElevationHoles 填補，再建地形/生成缺失圖磚
+const html=fs.readFileSync('index.html','utf8');
+const m=html.match(/function fillInlandElevationHoles\(data\) \{[\s\S]*?\n      \}\n/);
+assert(m,'找不到 fillInlandElevationHoles');
+const filledCount=eval('('+m[0].replace('function fillInlandElevationHoles','function')+')')(d);
+console.log('載入填補格數:',filledCount); assert(filledCount>2000);
 const sea=new Uint8Array(w*h),stack=[];
 const push=i=>{if(!sea[i]&&e[i]<=0){sea[i]=1;stack.push(i);}};
 for(let c=0;c<w;c++){push(c);push((h-1)*w+c);}
