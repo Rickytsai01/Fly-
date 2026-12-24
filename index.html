@@ -1163,6 +1163,7 @@
       }
 
       const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.05, 65000);
+      if (window.__flyGame) { window.__flyGame.camera = camera; window.__flyGame.airports = AIRPORTS; } // 供開場介紹標記投影
       scene.add(camera);
       if (window.__flyGame) window.__flyGame.camera = camera;
 
@@ -1388,7 +1389,7 @@
           const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
           geo.rotateX(Math.PI / 2); // shape XY -> XZ，擠出方向朝下，頂面在 y=0
           const mesh = new THREE.Mesh(geo, mat || islandMat);
-          mesh.position.set(cx, height, cz);
+          mesh.position.set(cx, Math.min(height, 2.2), cz); // 頂面不超過 2.2，避免島面高過機場跑道形成底座方塊
           mesh.receiveShadow = true;
           scene.add(mesh);
           return mesh;
@@ -1410,13 +1411,10 @@
         crossSeaBridge.position.set(mzg.x - 610, 8, mzg.z - 700);
         crossSeaBridge.rotation.y = -0.42;
         scene.add(crossSeaBridge);
-        // 淺礁帶：不規則形狀，不用圓
-        island([[-900,-500],[-200,-760],[700,-620],[1050,-100],[800,520],[100,760],[-700,560],[-1050,0]], mzg.x - 160, mzg.z - 80, 0.4, new THREE.MeshLambertMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.35, depthWrite: false }));
+        // 淺礁帶已移除：原為機場底下的一塊青色多邊形區塊，看起來像底座
 
         const ttt = AIRPORTS.find(a => a.code === 'TTT');
-        const greenIsland = new THREE.Mesh(new THREE.ConeGeometry(420, 95, 20), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }));
-        greenIsland.position.set(ttt.x + 2600, 42, ttt.z + 1100);
-        scene.add(greenIsland);
+        island([[-420,-160],[-180,-340],[160,-300],[430,-90],[360,210],[90,380],[-260,300],[-460,60]], ttt.x + 2600, ttt.z + 1100, 9, new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 })); // 綠島不規則輪廓，不用圓錐
 
         const giLighthouse = new THREE.Mesh(new THREE.CylinderGeometry(4, 6, 36, 12), new THREE.MeshStandardMaterial({ color: 0xffffff }));
         giLighthouse.position.set(ttt.x + 2450, 26, ttt.z + 920);
@@ -1432,7 +1430,7 @@
         const taxiwayWidth = Math.max(2.4, ap.rwyWidth * 0.44);
         const taxiwayOffset = ap.rwyWidth * 0.5 + 5;
 
-        const apronGrass = new THREE.Mesh(new THREE.PlaneGeometry(ap.rwyWidth * 5.2, ap.rwyLen * 1.25), new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+        const apronGrass = new THREE.Mesh(new THREE.PlaneGeometry(ap.rwyWidth * 5.2, ap.rwyLen * 1.25), new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
         apronGrass.rotation.x = -Math.PI / 2;
         apronGrass.position.y = 0.01;
         apronGrass.receiveShadow = true;
@@ -1554,7 +1552,7 @@
         animatedProps.push({ obj: radarDish, axis: 'y', speed: 1.8 });
 
         if (ap.landmark === 'tpe') {
-          const pond = new THREE.Mesh(new THREE.CircleGeometry(55, 20), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2, metalness: 0.4 }));
+          const pondShape = new THREE.Shape(); [[-55,-18],[-30,-42],[18,-48],[54,-20],[44,24],[8,44],[-38,34],[-58,8]].forEach((pt,i)=>{ if(i===0) pondShape.moveTo(pt[0],pt[1]); else pondShape.lineTo(pt[0],pt[1]); }); pondShape.closePath(); const pond = new THREE.Mesh(new THREE.ShapeGeometry(pondShape), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2, metalness: 0.4 }));
           pond.rotation.x = -Math.PI / 2;
           pond.position.set(-140, 0.04, -90);
           group.add(pond);
@@ -5598,7 +5596,7 @@
       }
       function buildDataDrivenVegetation(data) {
         if(!Array.isArray(data.elevation)||data.elevation.length!==data.width*data.height)return;
-        const treeGeo=new THREE.ConeGeometry(1,1,5), shrubGeo=new THREE.SphereGeometry(1,5,4);
+        const treeGeo=new THREE.ConeGeometry(1,1,5), shrubGeo=new THREE.ConeGeometry(1,1,6);
         const treeMat=new THREE.MeshStandardMaterial({color:0x1c5733,roughness:1});
         const shrubMat=new THREE.MeshStandardMaterial({color:0x477b43,roughness:1});
         const max=likelyLowPower?22000:65000, trees=new THREE.InstancedMesh(treeGeo,treeMat,max), shrubs=new THREE.InstancedMesh(shrubGeo,shrubMat,Math.floor(max*0.6)); trees.frustumCulled=false; shrubs.frustumCulled=false;
