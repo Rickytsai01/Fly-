@@ -1374,26 +1374,44 @@
       }
 
       function buildOffshoreIslands() {
+        // 澎湖群島：用多島輪廓取代圓形 blob。他的 DEM 未涵蓋澎湖，
+        // 以下為依澎湖真實群島相對位置（馬公本島、白沙、西嶼、跨海大橋、
+        // 吉貝、目斗嶼、望安、七美）程序化描繪的島嶼輪廓，非實測岸線。
         const mzg = AIRPORTS.find(a => a.code === 'MZG');
-        const reef = new THREE.Mesh(new THREE.CircleGeometry(1450, 36), new THREE.MeshLambertMaterial({ color: 0x2dd4bf }));
-        reef.rotation.x = -Math.PI / 2;
-        reef.position.set(mzg.x - 180, -0.18, mzg.z - 120);
-        scene.add(reef);
-
-        const magongLand = new THREE.Mesh(new THREE.CircleGeometry(780, 28), new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.9 }));
-        magongLand.rotation.x = -Math.PI / 2;
-        magongLand.position.set(mzg.x, -0.05, mzg.z);
-        magongLand.receiveShadow = true;
-        scene.add(magongLand);
-
-        const baisha = new THREE.Mesh(new THREE.CylinderGeometry(340, 380, 12, 18), new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 }));
-        baisha.position.set(mzg.x - 320, 6, mzg.z - 880);
-        const xiyu = new THREE.Mesh(new THREE.CylinderGeometry(280, 330, 16, 18), new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.9 }));
-        xiyu.position.set(mzg.x - 950, 8, mzg.z - 620);
-        const crossSeaBridge = new THREE.Mesh(new THREE.BoxGeometry(480, 4, 14), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
-        crossSeaBridge.position.set(mzg.x - 630, 8, mzg.z - 750);
-        crossSeaBridge.rotation.y = -0.38;
-        scene.add(baisha, xiyu, crossSeaBridge);
+        const islandMat = new THREE.MeshStandardMaterial({ color: 0x6b8f3e, roughness: 0.95 });
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a7568, roughness: 0.95 });
+        const sandMat = new THREE.MeshStandardMaterial({ color: 0xd8c690, roughness: 0.95 });
+        function island(points, cx, cz, height, mat) {
+          const shape = new THREE.Shape();
+          points.forEach((pt, i) => { if (i === 0) shape.moveTo(pt[0], pt[1]); else shape.lineTo(pt[0], pt[1]); });
+          shape.closePath();
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+          geo.rotateX(Math.PI / 2); // shape XY -> XZ，擠出方向朝下，頂面在 y=0
+          const mesh = new THREE.Mesh(geo, mat || islandMat);
+          mesh.position.set(cx, height, cz);
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          return mesh;
+        }
+        // 馬公本島（機場所在，形狀不規則、東南有半島）
+        island([[-460,-180],[-300,-320],[-40,-300],[180,-380],[420,-260],[480,-60],[330,60],[460,220],[380,420],[140,360],[60,500],[-140,430],[-260,520],[-420,360],[-330,180],[-500,40]], mzg.x, mzg.z, 7);
+        // 白沙島（北方）
+        island([[-300,-120],[-80,-190],[220,-150],[330,-20],[200,130],[-60,170],[-280,80]], mzg.x - 260, mzg.z - 820, 9);
+        // 西嶼（西北方，長條形）
+        island([[-90,-420],[90,-360],[150,-80],[110,260],[20,460],[-110,380],[-160,40],[-140,-260]], mzg.x - 880, mzg.z - 560, 12, rockMat);
+        // 吉貝嶼、目斗嶼（北方小島）
+        island([[-150,-70],[60,-110],[170,-10],[80,100],[-110,90],[-180,10]], mzg.x - 60, mzg.z - 1350, 6, sandMat);
+        island([[-70,-40],[70,-50],[90,40],[-40,70],[-90,0]], mzg.x - 420, mzg.z - 1650, 5, rockMat);
+        // 望安、七美（南方）
+        island([[-180,-90],[40,-140],[200,-40],[140,120],[-80,150],[-210,40]], mzg.x - 120, mzg.z + 1500, 8);
+        island([[-140,-80],[80,-110],[180,0],[90,110],[-120,90],[-190,-10]], mzg.x - 260, mzg.z + 2300, 7);
+        // 跨海大橋（白沙—西嶼）
+        const crossSeaBridge = new THREE.Mesh(new THREE.BoxGeometry(560, 4, 14), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+        crossSeaBridge.position.set(mzg.x - 610, 8, mzg.z - 700);
+        crossSeaBridge.rotation.y = -0.42;
+        scene.add(crossSeaBridge);
+        // 淺礁帶：不規則形狀，不用圓
+        island([[-900,-500],[-200,-760],[700,-620],[1050,-100],[800,520],[100,760],[-700,560],[-1050,0]], mzg.x - 160, mzg.z - 80, 0.4, new THREE.MeshLambertMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.35, depthWrite: false }));
 
         const ttt = AIRPORTS.find(a => a.code === 'TTT');
         const greenIsland = new THREE.Mesh(new THREE.ConeGeometry(420, 95, 20), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 }));
@@ -5128,7 +5146,7 @@
         skyDisplay.position.copy(camera.position); cloudDisplay.position.copy(camera.position);
         const introOrbitActive = !!(window.__flyIntroOrbit && window.__flyIntroOrbit.active);
         if (introOrbitActive !== window.__flyIntroDetailHidden) { window.__flyIntroDetailHidden = introOrbitActive; scene.traverse(o => { if (o.name === 'flyIntroDetail') o.visible = !introOrbitActive; }); }
-        const desiredNear = introOrbitActive ? 2000 : (state.phase !== 'FLIGHT' ? 2 : (state.cameraMode === 'chase' ? 1 : 0.2)); // 介紹鏡頭距地圖約 3 萬單位，near 拉大避免深度精度不足造成地形/海面閃爍
+        const desiredNear = introOrbitActive ? 2000 : (state.phase !== 'FLIGHT' ? 2 : Math.min(600, Math.max(state.cameraMode === 'chase' ? 1 : 0.2, (state.pos.y||0) * 0.03))); // 高空 near 拉大，深度精度足夠，海岸外圍不閃
         if (Math.abs(camera.near - desiredNear) > 0.001) { camera.near = desiredNear; camera.updateProjectionMatrix(); }
         renderer.render(scene, camera);
       }
@@ -5169,8 +5187,9 @@
           const i=r*w+c, v=samples[i], valid=v!==-32767;
           pos[i*3]=originX+(globalC+c)*TERRAIN_TILE_WORLD_STEP-1;
           pos[i*3+2]=originZ+(globalR+r)*TERRAIN_TILE_WORLD_STEP-1;
-          const elevM=valid?v:((taiwanMapData?sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]):null)??-7)*10; // nodata 用已填補概覽高程，不變湖泊
-          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],Math.max(elevM/10,-0.7))-0.12;
+          let elevM=valid?v:((taiwanMapData?sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]):null)??-7)*10; // nodata 用已填補概覽高程，不變湖泊
+          if(elevM<0 && taiwanMapData){ const ov=sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]); if(ov!==null && ov>0.5) elevM=Math.max(ov*10,2); } // 內陸負高程不是湖，用概覽高程著陸地色
+          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],Math.max(elevM/10,-1.4))-0.35; // 圖磚低於概覽地形，海岸接縫不閃
           let hex=0x8f9560;
           if(elevM<0)hex=0x246d91; else if(elevM>3000)hex=0xe5e3dc; else if(elevM>1800)hex=0x77766e; else if(elevM>700)hex=0x315c3c; else if(elevM>250)hex=0x416f42; else if(elevM>80)hex=0x66834d;
           const rr=((hex>>16)&255)/255, gg=((hex>>8)&255)/255, bb=(hex&255)/255;
@@ -5185,7 +5204,7 @@
         geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
         geo.setAttribute('color',new THREE.BufferAttribute(col,3));
         geo.setIndex(new THREE.BufferAttribute(idx,1)); geo.computeVertexNormals();
-        const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96,metalness:0,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
+        const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96,metalness:0,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}));
         mesh.frustumCulled=false; mesh.receiveShadow=false; mesh.renderOrder=0; mesh.userData.tileKey=`${record.r}:${record.c}`;
         terrainTileGroup.add(mesh);
         return mesh;
@@ -5382,9 +5401,9 @@
         // DTM is loaded we intentionally skip that builder, so create these shared
         // environment elements without duplicating its synthetic island terrain.
         const oceanGeo=new THREE.PlaneGeometry(180000,180000);
-        const oceanMat=new THREE.MeshPhysicalMaterial({color:0x0b5578,roughness:0.42,metalness:0.0,clearcoat:0.25,clearcoatRoughness:0.4}); // 粗糙度提高、清漆降低，海面反光不閃爍
+        const oceanMat=new THREE.MeshPhysicalMaterial({color:0x0b5578,roughness:0.55,metalness:0.0,clearcoat:0.1,clearcoatRoughness:0.6,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}); // 海岸外圍不閃：海面深度往後推，不與海岸地形交錯
         const ocean=new THREE.Mesh(oceanGeo,oceanMat);
-        ocean.rotation.x=-Math.PI/2; ocean.position.y=-0.25; ocean.receiveShadow=false; ocean.castShadow=false;
+        ocean.rotation.x=-Math.PI/2; ocean.position.y=-0.65; ocean.renderOrder=-2; // 海面低於沙灘帶，避免海岸線 z-fighting 閃爍 ocean.receiveShadow=false; ocean.castShadow=false;
         ocean.frustumCulled=false; scene.add(ocean);
         const cloudGroup=new THREE.Group(); cloudGroup.name='flyIntroDetail';
         const puffGeo=new THREE.DodecahedronGeometry(75,1);
@@ -5428,11 +5447,12 @@
           const i=srcRow*w+srcCol, vi=row*renderW+col;
           const elev=Number(data.elevation[i])||0;
           const x=xMin+(xMax-xMin)*col/(renderW-1), z=zMin+(zMax-zMin)*row/(renderH-1);
-          p.setX(vi,x); p.setZ(vi,z); p.setY(vi,flattenAirportHeight(x,z,elev<=0?-1.4:elev/10)); // 海域頂點沉到海面下，避免與海面 z-fighting 閃爍
+          p.setX(vi,x); p.setZ(vi,z); p.setY(vi,flattenAirportHeight(x,z,elev<=0?-2.6:Math.max(elev/10,0.14))); // 海域頂點沉到海面下、沙灘高於海面，海岸外圍不閃
           const hasLandcover=Number(data.metadata?.landcoverTileCount||0)>0; const lc=hasLandcover?(data.landcover?.[i]??0):0; const c=new THREE.Color();
           // Land-cover codes: 1 forest, 2 shrub/grass, 3 agriculture, 4 built-up, 5 water, 6 bare/rock.
           if(lc===1)c.setHex(0x174b2c); else if(lc===2)c.setHex(0x56834b); else if(lc===3)c.setHex(0x8c9a48); else if(lc===4)c.setHex(0x777b7e); else if(lc===5)c.setHex(0x247eaa); else if(lc===6)c.setHex(0x77736c);
           else if(elev<=0)c.setHex(0x1d6f96); else if(elev<=4)c.setHex(0xd8c690); // 海岸線：水面與沙灘帶（依他的 DEM 高程）
+          if(lc===5 && elev>4)c.setHex(0x9a9b62); // 內陸土地覆蓋水判定不著湖色，避免台中北部內陸湖
           else if(elev>3000)c.setHex(0xe8e7df); else if(elev>1800)c.setHex(0x66645a); else if(elev>500)c.setHex(0x245c36); else if(elev>80)c.setHex(0x56804a); else c.setHex(0x9a9b62);
           // Subtle analytical hillshade from neighbouring DTM samples, not a painted mountain texture.
           const gx=(elevAt(srcRow,srcCol+1)-elevAt(srcRow,srcCol-1))/(2*dxMeters);
@@ -5476,6 +5496,27 @@
       }
       function applyTaiwanBasemapTexture(mesh,url,data){
         loadNlscTexture(url).then(tex=>{
+          // 官方底圖的水庫/湖泊是藍色，乘上地形色會變成內陸大湖（台中北部）。
+          // 依 DEM 高程把內陸（高程>10m）的藍色像素改成陸地色，海域保留。
+          try {
+            const img = tex.image, cv = document.createElement('canvas');
+            cv.width = img.width; cv.height = img.height;
+            const cx2 = cv.getContext('2d'); cx2.drawImage(img, 0, 0);
+            const id = cx2.getImageData(0, 0, cv.width, cv.height), px = id.data;
+            const b2 = data.bounds, gw = data.width|0, gh = data.height|0;
+            for (let py = 0; py < cv.height; py++) {
+              const grow = Math.min(gh-1, Math.floor(py / cv.height * gh));
+              for (let pxx = 0; pxx < cv.width; pxx++) {
+                const gcol = Math.min(gw-1, Math.floor(pxx / cv.width * gw));
+                const elev = Number(data.elevation[grow*gw+gcol]) || 0;
+                if (elev <= 10) continue;
+                const o = (py * cv.width + pxx) * 4, r = px[o], g = px[o+1], bl = px[o+2];
+                if (bl > 120 && bl > r + 35 && bl >= g) { px[o] = 150; px[o+1] = 160; px[o+2] = 110; }
+              }
+            }
+            cx2.putImageData(id, 0, 0);
+            tex.image = cv; tex.needsUpdate = true;
+          } catch(e) { console.warn('basemap inland-lake recolor skipped', e); }
           const uv=mesh.geometry.attributes.uv;
           const p=mesh.geometry.attributes.position;
           const b=data.bounds;
