@@ -10,7 +10,7 @@
   if (window.__flyPhoneControllerLoaded) return;
   window.__flyPhoneControllerLoaded = true;
 
-  var PEERJS_CDN = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+  var PEERJS_CDNS = ['https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js','https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js','https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js'];
   var peer = null;
   var conn = null;
   var code = '';
@@ -26,11 +26,11 @@
   // ---------- UI ----------
   var style = document.createElement('style');
   style.textContent =
-    '#flyPcBtn{position:fixed;right:14px;top:14px;z-index:45;padding:10px 14px;border-radius:999px;' +
+    '#flyPcBtn{position:fixed;right:14px;top:14px;z-index:300;padding:10px 14px;border-radius:999px;' +
     'border:1px solid rgba(148,163,184,.6);background:rgba(2,6,23,.85);color:#e2e8f0;font:600 14px system-ui;' +
     'cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.35)}' +
     '#flyPcBtn.on{border-color:#22c55e;color:#bbf7d0}' +
-    '#flyPcPanel{position:fixed;right:14px;top:112px;z-index:45;max-height:calc(100dvh - 126px);overflow-y:auto;touch-action:pan-y;width:300px;max-width:calc(100vw - 28px);' +
+    '#flyPcPanel{position:fixed;right:14px;top:112px;z-index:300;max-height:calc(100dvh - 126px);overflow-y:auto;touch-action:pan-y;width:300px;max-width:calc(100vw - 28px);' +
     'padding:16px;border-radius:16px;border:1px solid rgba(148,163,184,.5);background:rgba(2,6,23,.94);' +
     'color:#e2e8f0;font:14px/1.55 system-ui;box-shadow:0 10px 34px rgba(0,0,0,.45);display:none}' +
     '#flyPcPanel .code{font-size:40px;font-weight:800;letter-spacing:8px;text-align:center;margin:6px 0;color:#fff}' +
@@ -178,11 +178,15 @@
   function loadPeerJs() {
     return new Promise(function (resolve, reject) {
       if (window.Peer) return resolve();
-      var script = document.createElement('script');
-      script.src = PEERJS_CDN;
-      script.onload = function () { window.Peer ? resolve() : reject(new Error('PeerJS 載入失敗')); };
-      script.onerror = function () { reject(new Error('PeerJS 載入失敗，請檢查網路後重試')); };
-      document.head.appendChild(script);
+      var i = 0;
+      (function tryNext() {
+        if (i >= PEERJS_CDNS.length) return reject(new Error('連接程式載入失敗，請檢查網路'));
+        var script = document.createElement('script');
+        script.src = PEERJS_CDNS[i++];
+        script.onload = function () { window.Peer ? resolve() : tryNext(); };
+        script.onerror = tryNext;
+        document.head.appendChild(script);
+      })();
     });
   }
 
@@ -190,18 +194,18 @@
     return String(Math.floor(100000 + Math.random() * 900000));
   }
 
-  function startPeer() {
+  function startPeer(keepCode) {
     releaseAll();
     lastState = null;
     prevButtons = {};
     if (conn) { try { conn.close(); } catch (e) {} conn = null; }
     if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
-    code = randomCode();
+    if (!keepCode || !code) code = randomCode();
     codeEl.textContent = code;
     setStatus('正在建立配對碼…', false);
 
     loadPeerJs().then(function () {
-      peer = new window.Peer('fly-ricky-' + code);
+      peer = new window.Peer('fly-ricky-' + code, { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } });
       peer.on('open', function () {
         setStatus('等待手機連接…手機輸入上面配對碼', false);
       });
@@ -222,11 +226,15 @@
           setStatus('連接發生錯誤，請在手機重新連接', false);
         });
       });
+      peer.on('disconnected', function () { setStatus('與連線伺服器斷線，自動重連中…配對碼不變', false); try { peer.reconnect(); } catch (e) { setTimeout(function () { startPeer(true); }, 2000); } });
       peer.on('error', function (err) {
         releaseAll();
         if (err && err.type === 'unavailable-id') {
           setStatus('配對碼被占用，自動換一組…', false);
           setTimeout(startPeer, 600);
+        } else if (err && (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed')) {
+          setStatus('連線伺服器暫時連不上，3 秒後用同一組配對碼自動重試…', false);
+          setTimeout(function () { startPeer(true); }, 3000);
         } else {
           setStatus('連接失敗：' + (err && err.type ? err.type : '未知錯誤') + '，請按「換一組配對碼」重試', false);
         }
