@@ -169,8 +169,20 @@
       conn = peer.connect('fly-ricky-' + code, { reliable: true });
       conn.on('open', function () { clearTimeout(connectTimeout); setStatus('已連接電腦遊戲，可以飛了', true); send(); });
       conn.on('data', function (msg) {
-        // 遊戲端回傳的狀態只用來同步顯示，不覆蓋本機操作中的切換
-        if (msg && msg.type === 'state') setStatus('已連接電腦遊戲，可以飛了', true);
+        // 遊戲端回傳實際倍速/自動駕駛，同步搖桿顯示，兩邊一致
+        if (msg && msg.type === 'state') {
+          setStatus('已連接電腦遊戲，可以飛了', true);
+          if (typeof msg.speed === 'number' && speeds.indexOf(msg.speed) >= 0 && msg.speed !== state.speed) {
+            state.speed = msg.speed;
+            speedIndex = speeds.indexOf(msg.speed);
+            document.getElementById('speedState').textContent = state.speed + 'x';
+          }
+          if (typeof msg.autopilot === 'boolean' && msg.autopilot !== state.autopilot) {
+            state.autopilot = msg.autopilot;
+            apBtn.classList.toggle('on', state.autopilot);
+            document.getElementById('apState').textContent = state.autopilot ? '開' : '關';
+          }
+        }
       });
       conn.on('close', function () { setStatus('已斷線，請重新連接'); });
       conn.on('error', function () { setStatus('連接錯誤，請確認配對碼後重試'); });

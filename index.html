@@ -1351,7 +1351,7 @@
         buildOffshoreIslands();
         AIRPORTS.forEach(ap => buildAirport(ap));
 
-        const cloudGroup = new THREE.Group();
+        const cloudGroup = new THREE.Group(); cloudGroup.name = 'flyIntroDetail';
         const puffGeo = new THREE.DodecahedronGeometry(75, 1);
         const puffMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.52, depthWrite: false });
         for (let i = 0; i < 65; i++) {
@@ -1408,7 +1408,7 @@
       }
 
       function buildAirport(ap) {
-        const group = new THREE.Group();
+        const group = new THREE.Group(); group.name = 'flyIntroDetail';
         group.position.set(ap.x + (ap.rwyCenterOffsetX || 0), (ap.groundY || 0), ap.z + (ap.rwyCenterOffsetZ || 0)); group.renderOrder = 3;
         group.rotation.y = -ap.rwyHeading * Math.PI / 180;
         const taxiwayWidth = Math.max(2.4, ap.rwyWidth * 0.44);
@@ -3921,7 +3921,7 @@
       }
 
       function cycleSimSpeed() {
-        if (state.autopilot || state.manualInputRearmRequired) return;
+        // 倍速是時間控制，自動駕駛中也要能切換，否則搖桿顯示與遊戲不一致
         state.speedOptionIndex = (state.speedOptionIndex + 1) % state.simSpeedOptions.length;
         state.simSpeed = state.simSpeedOptions[state.speedOptionIndex];
         document.getElementById('btnSimSpeed').textContent = `⏩ ${state.simSpeed}x`;
@@ -5125,7 +5125,10 @@
           }
         }
         if (hudFrameCounter % 15 === 0) updateGroundScale();
-        const desiredNear = state.phase !== 'FLIGHT' ? 2 : (state.cameraMode === 'chase' ? 1 : 0.2);
+        skyDisplay.position.copy(camera.position); cloudDisplay.position.copy(camera.position);
+        const introOrbitActive = !!(window.__flyIntroOrbit && window.__flyIntroOrbit.active);
+        if (introOrbitActive !== window.__flyIntroDetailHidden) { window.__flyIntroDetailHidden = introOrbitActive; scene.traverse(o => { if (o.name === 'flyIntroDetail') o.visible = !introOrbitActive; }); }
+        const desiredNear = introOrbitActive ? 2000 : (state.phase !== 'FLIGHT' ? 2 : (state.cameraMode === 'chase' ? 1 : 0.2)); // 介紹鏡頭距地圖約 3 萬單位，near 拉大避免深度精度不足造成地形/海面閃爍
         if (Math.abs(camera.near - desiredNear) > 0.001) { camera.near = desiredNear; camera.updateProjectionMatrix(); }
         renderer.render(scene, camera);
       }
@@ -5166,9 +5169,10 @@
           const i=r*w+c, v=samples[i], valid=v!==-32767;
           pos[i*3]=originX+(globalC+c)*TERRAIN_TILE_WORLD_STEP-1;
           pos[i*3+2]=originZ+(globalR+r)*TERRAIN_TILE_WORLD_STEP-1;
-          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],valid?Math.max(v/10,-0.7):-0.7)-0.12;
+          const elevM=valid?v:((taiwanMapData?sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]):null)??-7)*10; // nodata 用已填補概覽高程，不變湖泊
+          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],Math.max(elevM/10,-0.7))-0.12;
           let hex=0x8f9560;
-          if(!valid||v<0)hex=0x246d91; else if(v>3000)hex=0xe5e3dc; else if(v>1800)hex=0x77766e; else if(v>700)hex=0x315c3c; else if(v>250)hex=0x416f42; else if(v>80)hex=0x66834d;
+          if(elevM<0)hex=0x246d91; else if(elevM>3000)hex=0xe5e3dc; else if(elevM>1800)hex=0x77766e; else if(elevM>700)hex=0x315c3c; else if(elevM>250)hex=0x416f42; else if(elevM>80)hex=0x66834d;
           const rr=((hex>>16)&255)/255, gg=((hex>>8)&255)/255, bb=(hex&255)/255;
           col[i*3]=rr; col[i*3+1]=gg; col[i*3+2]=bb;
         }
@@ -5261,7 +5265,7 @@
           if (!response.ok) throw new Error('map data not found');
           const data = await response.json();
           if (!data || data.schema !== 'tw-flightsim-map-v1' || !Array.isArray(data.elevation)) throw new Error('unsupported map data');
-          taiwanMapData = data;
+          taiwanMapData = data; fillInlandElevationHoles(data); // 先補 DEM 內陸缺口，避免中部大湖泊
           const has20mTiles=await loadTerrainTileIndex();
           setMapDataStatus(true, `DTM 圖幅 ${data.metadata?.demTileCount ?? '未知'}；概覽網格 ${data.width}×${data.height}；20m串流圖磚 ${has20mTiles?(terrainTileIndex?.tileCount??0):'未安裝'}；建物清冊 ${data.buildings?.length??0} 筆（無清冊時依 DEM 高程/坡度推導聚落與植被）；土地覆蓋圖幅 ${data.metadata?.landcoverTileCount??0}；DEM 未涵蓋澎湖馬公，該區用既有離島模型`);
           if (data.airports) data.airports.forEach(p => {
@@ -5336,6 +5340,43 @@
         }
         return getProceduralTerrainGroundHeightWorld(x,z);
       }
+
+      // DEM 內陸 nodata 洞填補：他的 DEM 在中部山區有一塊零高程缺口（周邊 700~2400m），
+      // 直接著色會變成台灣內陸大湖泊。把「不與外海連通」的零高程區塊用周邊高程擴散填補；
+      // 真正的海（與邊界連通）不動。日月潭等小湖在概覽解析度下不影響。
+      function fillInlandElevationHoles(data) {
+        const w = data.width|0, hgt = data.height|0, e = data.elevation;
+        if (!w || !hgt || !Array.isArray(e) || e.length !== w*hgt) return 0;
+        const sea = new Uint8Array(w*hgt), stack = [];
+        const pushSea = i => { if (!sea[i] && (Number(e[i])||0) <= 0) { sea[i]=1; stack.push(i); } };
+        for (let c=0;c<w;c++){ pushSea(c); pushSea((hgt-1)*w+c); }
+        for (let r=0;r<hgt;r++){ pushSea(r*w); pushSea(r*w+w-1); }
+        while (stack.length) {
+          const i = stack.pop(), r = (i/w)|0, c = i%w;
+          if (r>0) pushSea(i-w); if (r<hgt-1) pushSea(i+w);
+          if (c>0) pushSea(i-1); if (c<w-1) pushSea(i+1);
+        }
+        // 多源 BFS：洞邊界的已知高程向內擴散平均
+        const filled = new Float64Array(w*hgt), known = new Uint8Array(w*hgt), queue = [];
+        for (let i=0;i<w*hgt;i++) if ((Number(e[i])||0) > 0) { known[i]=1; filled[i]=Number(e[i]); }
+        for (let i=0;i<w*hgt;i++) {
+          if (known[i] || sea[i]) continue;
+          const r=(i/w)|0, c=i%w;
+          if ((r>0&&known[i-w])||(r<hgt-1&&known[i+w])||(c>0&&known[i-1])||(c<w-1&&known[i+1])) queue.push(i);
+        }
+        let count = 0;
+        for (let head=0; head<queue.length; head++) {
+          const i = queue[head]; if (known[i]) continue;
+          const r=(i/w)|0, c=i%w; let sum=0, n=0;
+          const acc = j => { if (known[j]) { sum+=filled[j]; n++; } };
+          if (r>0) acc(i-w); if (r<hgt-1) acc(i+w); if (c>0) acc(i-1); if (c<w-1) acc(i+1);
+          if (!n) { queue.push(i); continue; }
+          filled[i] = sum/n; known[i]=1; e[i] = filled[i]; count++;
+          const spread = j => { if (!known[j] && !sea[j]) queue.push(j); };
+          if (r>0) spread(i-w); if (r<hgt-1) spread(i+w); if (c>0) spread(i-1); if (c<w-1) spread(i+1);
+        }
+        return count;
+      }
       function buildTaiwanOceanAndCloudsForDataMap() {
         // The procedural fallback builder also creates ocean and clouds. When a real
         // DTM is loaded we intentionally skip that builder, so create these shared
@@ -5345,7 +5386,7 @@
         const ocean=new THREE.Mesh(oceanGeo,oceanMat);
         ocean.rotation.x=-Math.PI/2; ocean.position.y=-0.25; ocean.receiveShadow=false; ocean.castShadow=false;
         ocean.frustumCulled=false; scene.add(ocean);
-        const cloudGroup=new THREE.Group();
+        const cloudGroup=new THREE.Group(); cloudGroup.name='flyIntroDetail';
         const puffGeo=new THREE.DodecahedronGeometry(75,1);
         const puffMat=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:0.5,depthWrite:false});
         for(let i=0;i<38;i++){
@@ -5533,7 +5574,7 @@
           if(cls===1&&tn<max){const ht=(4+((i*17)%210)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht/2,z); dummy.scale.set(ht*.24,ht,ht*.24); dummy.rotation.y=(i*2.399)%6.283; dummy.updateMatrix(); trees.setMatrixAt(tn++,dummy.matrix);}
           else if(sn<Math.floor(max*0.6)){const ht=(0.5+((i*11)%25)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht*.45,z); dummy.scale.set(ht*.7,ht*.45,ht*.7); dummy.rotation.y=(i*1.71)%6.283; dummy.updateMatrix(); shrubs.setMatrixAt(sn++,dummy.matrix);}
         }
-        trees.count=tn; shrubs.count=sn; trees.castShadow=false; shrubs.castShadow=false; scene.add(trees); scene.add(shrubs);
+        trees.name='flyIntroDetail'; shrubs.name='flyIntroDetail'; trees.count=tn; shrubs.count=sn; trees.castShadow=false; shrubs.castShadow=false; scene.add(trees); scene.add(shrubs);
       }
       function buildDataDrivenBuildings(data) {
         const buildingLimit=likelyLowPower?16000:45000;
@@ -5555,7 +5596,7 @@
             dummy.position.set(x,ground+bh/2,z); dummy.scale.set(bw,bh,bd); dummy.rotation.y=((i*1.37)%6.283); dummy.updateMatrix(); mesh.setMatrixAt(n++,dummy.matrix);
           }
         }
-        mesh.count=n; mesh.castShadow=false; mesh.receiveShadow=false; scene.add(mesh);
+        mesh.name='flyIntroDetail'; mesh.count=n; mesh.castShadow=false; mesh.receiveShadow=false; scene.add(mesh);
       }
       function updateGroundScale() {
         const panel=document.getElementById('groundScalePanel'), bar=document.getElementById('groundScaleBar'), label=document.getElementById('groundScaleLabel');

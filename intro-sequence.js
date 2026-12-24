@@ -238,6 +238,152 @@
     setTimeout(function () { clearInterval(poll); fadeOutMusic(); }, 90000);
   }
 
+  // ---------- 旅客登機動畫（預覽版 2D 呈現，取代遊戲 3D 登機） ----------
+  function runBoarding2D() {
+    var TOTAL = 120, DUR = 13;
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'position:absolute;inset:0;background:linear-gradient(#7dd3fc,#e0f2fe 55%,#cbd5e1 56%,#94a3b8)';
+    var cv = document.createElement('canvas');
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+    wrap.appendChild(cv);
+    var hud = document.createElement('div');
+    hud.style.cssText = 'position:absolute;left:50%;top:18px;transform:translateX(-50%);background:rgba(2,6,23,.72);border:1px solid rgba(125,211,252,.5);padding:10px 22px;border-radius:999px;font-size:17px;font-weight:700;white-space:nowrap';
+    wrap.appendChild(hud);
+    var skip = document.createElement('button');
+    skip.type = 'button'; skip.textContent = '跳過登機 ⏭️';
+    skip.style.cssText = 'position:absolute;right:16px;bottom:16px;padding:10px 18px;background:rgba(2,6,23,.72);color:#e2e8f0;border:1px solid rgba(148,163,184,.5);border-radius:999px;font-weight:800;cursor:pointer';
+    wrap.appendChild(skip);
+    root.appendChild(wrap);
+    modePanel.style.display = 'none';
+
+    var colors = ['#ef4444','#f59e0b','#10b981','#3b82f6','#8b5cf6','#ec4899','#14b8a6','#f97316'];
+    var pax = [];
+    for (var i = 0; i < 26; i++) pax.push({ off: i * 0.34, color: colors[i % colors.length], suit: colors[(i + 3) % colors.length], h: 0.92 + (i % 5) * 0.04 });
+    var t0 = performance.now(), done = false;
+    function finish() {
+      if (done) return; done = true;
+      wrap.remove();
+      closeIntro();
+      var target = document.getElementById('btnQuickTakeoff');
+      if (target) target.click();
+      setStage('done');
+    }
+    skip.addEventListener('click', finish);
+
+    function person(ctx, x, y, s, color, suit, walk) {
+      var bob = Math.abs(Math.sin(walk)) * 3 * s, leg = Math.sin(walk) * 7 * s;
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 4.5 * s; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x, y - 26 * s + bob); ctx.lineTo(x + leg, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y - 26 * s + bob); ctx.lineTo(x - leg, y); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.roundRect(x - 8 * s, y - 52 * s + bob, 16 * s, 28 * s, 6 * s); ctx.fill();
+      ctx.fillStyle = '#fcd9b8';
+      ctx.beginPath(); ctx.arc(x, y - 60 * s + bob, 8 * s, 0, 7); ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.beginPath(); ctx.arc(x, y - 63 * s + bob, 8 * s, Math.PI, 7); ctx.fill();
+      if (suit) { // 拖行李箱
+        ctx.strokeStyle = '#475569'; ctx.lineWidth = 2.5 * s;
+        ctx.beginPath(); ctx.moveTo(x - 8 * s, y - 34 * s + bob); ctx.lineTo(x - 22 * s, y - 18 * s); ctx.stroke();
+        ctx.fillStyle = suit;
+        ctx.beginPath(); ctx.roundRect(x - 34 * s, y - 20 * s, 15 * s, 20 * s, 3 * s); ctx.fill();
+      }
+    }
+    function frame(now) {
+      if (done) return;
+      var t = (now - t0) / 1000;
+      var W = wrap.clientWidth, H = wrap.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+      var ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var u = Math.min(W, H * 1.7) / 900; // 設計單位
+      var groundY = H * 0.82;
+      // 天空與停機坪
+      var sky = ctx.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, '#38bdf8'); sky.addColorStop(1, '#e0f2fe');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, groundY);
+      ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.arc(W * 0.88, H * 0.14, 34 * u, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.9)';
+      [[0.18,0.16],[0.55,0.1],[0.72,0.24]].forEach(function (c) {
+        ctx.beginPath(); ctx.ellipse(W*c[0] + Math.sin(t*0.2+c[0]*9)*8, H*c[1], 62*u, 17*u, 0, 0, 7); ctx.fill();
+      });
+      ctx.fillStyle = '#9aa5b1'; ctx.fillRect(0, groundY, W, H - groundY);
+      ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 3;
+      ctx.setLineDash([26, 20]); ctx.beginPath(); ctx.moveTo(0, groundY + (H-groundY)*0.45); ctx.lineTo(W, groundY + (H-groundY)*0.45); ctx.stroke(); ctx.setLineDash([]);
+
+      var boardP = Math.min(1, t / 9.5);              // 登機進度
+      var doorP = Math.min(1, Math.max(0, (t - 9.5) / 1));   // 關艙門
+      var bridgeP = Math.min(1, Math.max(0, (t - 10.2) / 1)); // 空橋收回
+      var pushP = Math.min(1, Math.max(0, (t - 11) / 2));    // 拖車推出
+      var pushEase = pushP * pushP * (3 - 2 * pushP);
+      var planeX = W * 0.52 - pushEase * W * 0.16;
+      var planeY = groundY - 118 * u;
+      var doorX = planeX + 40 * u, doorY = planeY + 6 * u;
+
+      // 航廈（左）
+      ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, groundY - 300*u, W*0.2, 300*u);
+      ctx.fillStyle = '#38bdf8';
+      for (var r = 0; r < 4; r++) for (var c = 0; c < 4; c++) ctx.fillRect(14*u + c*38*u, groundY - 278*u + r*58*u, 28*u, 38*u);
+      ctx.fillStyle = '#0f172a'; ctx.font = '800 ' + 22*u + 'px system-ui'; ctx.fillText('航廈', 16*u, groundY - 312*u);
+
+      // 空橋（航廈 → 機門，收回時縮短）
+      var bridgeEndX = doorX - bridgeP * (doorX - W*0.2) * 0.92;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath(); ctx.roundRect(W*0.2, doorY - 26*u, Math.max(0, bridgeEndX - W*0.2), 52*u, 8*u); ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      for (var bx = W*0.2 + 14*u; bx < bridgeEndX - 20*u; bx += 34*u) ctx.fillRect(bx, doorY - 16*u, 22*u, 20*u);
+      ctx.fillStyle = '#64748b'; ctx.fillRect(bridgeEndX - 12*u, doorY + 26*u, 10*u, groundY - doorY - 40*u);
+
+      // 旅客排隊走空橋
+      if (doorP < 1) pax.forEach(function (p) {
+        var pp = boardP * 1.25 - p.off * 0.055;
+        if (pp < 0 || pp > 1) return;
+        var x = W*0.2 + pp * (doorX - W*0.2);
+        person(ctx, x, doorY + 26*u, u * p.h, p.color, p.suit, t * 9 + p.off * 7);
+      });
+
+      // 飛機（側面）
+      ctx.save(); ctx.translate(planeX, planeY);
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath(); ctx.ellipse(190*u, 0, 230*u, 52*u, 0, 0, 7); ctx.fill();           // 機身
+      ctx.beginPath(); ctx.moveTo(-30*u, -18*u); ctx.lineTo(-95*u, -120*u); ctx.lineTo(-48*u, -122*u); ctx.lineTo(28*u, -30*u); ctx.closePath(); ctx.fillStyle = '#0ea5e9'; ctx.fill(); // 尾翼
+      ctx.fillStyle = '#38bdf8'; ctx.fillRect(-40*u, 34*u, 460*u, 12*u);                    // 塗裝帶
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath(); ctx.moveTo(190*u, 30*u); ctx.lineTo(105*u, 118*u); ctx.lineTo(150*u, 122*u); ctx.lineTo(255*u, 34*u); ctx.closePath(); ctx.fill(); // 主翼
+      ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.roundRect(205*u, 62*u, 62*u, 34*u, 14*u); ctx.fill(); // 引擎
+      ctx.fillStyle = '#0f172a';
+      for (var wx = 90*u; wx < 390*u; wx += 26*u) { ctx.beginPath(); ctx.roundRect(wx, -22*u, 15*u, 12*u, 5*u); ctx.fill(); } // 窗
+      ctx.beginPath(); ctx.roundRect(398*u, -26*u, 34*u, 16*u, 7*u); ctx.fill();            // 駕駛艙
+      // 艙門（開啟→關閉）
+      ctx.fillStyle = doorP >= 1 ? '#e2e8f0' : '#0f172a';
+      ctx.beginPath(); ctx.roundRect(24*u, -30*u, 32*u, 62*u, 8*u); ctx.fill();
+      if (doorP < 1) { // 空服員在機門（無迎接字幕）
+        person(ctx, 40*u, 32*u, u * 0.98, '#0ea5e9', null, 0);
+      }
+      // 起落架
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 6*u;
+      [[70,1],[235,1],[255,1]].forEach(function (g) {
+        ctx.beginPath(); ctx.moveTo(g[0]*u, 44*u); ctx.lineTo(g[0]*u, 104*u); ctx.stroke();
+        ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(g[0]*u, 110*u, 13*u, 0, 7); ctx.fill();
+      });
+      ctx.restore();
+
+      // 拖車（推出）
+      if (pushP > 0) {
+        var tugX = planeX + 70*u;
+        ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.roundRect(tugX - 42*u, groundY - 34*u, 84*u, 28*u, 7*u); ctx.fill();
+        ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(tugX - 24*u, groundY - 4*u, 10*u, 0, 7); ctx.arc(tugX + 24*u, groundY - 4*u, 10*u, 0, 7); ctx.fill();
+        ctx.strokeStyle = '#475569'; ctx.lineWidth = 5*u;
+        ctx.beginPath(); ctx.moveTo(tugX + 42*u, groundY - 16*u); ctx.lineTo(planeX + 70*u, groundY - 12*u); ctx.stroke();
+      }
+
+      var count = Math.round(boardP * TOTAL);
+      hud.textContent = t < 9.5 ? '🧳 旅客登機中 ' + count + ' / ' + TOTAL
+        : t < 10.2 ? '🚪 艙門關閉' : t < 11 ? '🌉 空橋收回' : '🚜 拖車推出，準備起飛';
+      if (t >= DUR) { finish(); return; }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
   modePanel.addEventListener('click', function (e) {
     var btn = e.target.closest('button[data-mode]');
     if (!btn || stage !== 'MODE') return;
@@ -245,6 +391,7 @@
     setStage(mode);
     if (menu) menu.style.visibility = '';
     if (mode === 'planning') { closeIntro(); return; }
+    if (mode === 'boarding') { runBoarding2D(); return; } // 預覽版 2D 登機動畫，播完直接起飛就緒
     var targetId = mode === 'takeoff' ? 'btnQuickTakeoff' : 'btnStartMission';
     var target = document.getElementById(targetId);
     closeIntro();

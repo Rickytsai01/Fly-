@@ -115,11 +115,18 @@
       prevAutopilot = state.autopilot;
       tapKey('KeyP', 'p');
     }
-    if (typeof state.speed === 'number' && state.speed !== prevSpeed) {
-      // 遊戲端 Tab 是依序循環 1x→5x→10x→20x，手機送的是目標倍速，
-      // 這裡送一次 Tab 前進一格，與手機端的循環步進一致。
+    if (typeof state.speed === 'number' && [1,5,10,20].indexOf(state.speed) >= 0) {
+      // 絕對同步：直接把遊戲倍速設成搖桿顯示的值，不靠 Tab 步進。
+      // 舊版只送一次 Tab，自動駕駛中遊戲端會擋下切換、或遊戲重置倍速後，
+      // 兩邊就脫同步（搖桿 20x、遊戲 1x）。每包都校正，冪等不累積誤差。
       prevSpeed = state.speed;
-      tapKey('Tab', 'Tab');
+      var gs = window.__flyState;
+      if (gs && gs.simSpeed !== state.speed) {
+        gs.simSpeed = state.speed;
+        if (Array.isArray(gs.simSpeedOptions)) gs.speedOptionIndex = Math.max(0, gs.simSpeedOptions.indexOf(state.speed));
+        var sb = document.getElementById('btnSimSpeed');
+        if (sb) sb.textContent = '⏩ ' + state.speed + 'x';
+      }
     }
     // 傳送技能：手機按一次計數 +1，這裡施放一次
     if (typeof state.teleport === 'number' && state.teleport !== prevTeleport) {
@@ -167,6 +174,13 @@
   function setAxisKey(codeName, active) {
     if (active) holdKey(codeName); else releaseKey(codeName);
   }
+
+  // 每秒回傳遊戲實際狀態，搖桿顯示與遊戲一致（電腦端按 Tab 也會同步）
+  setInterval(function () {
+    if (conn && conn.open && window.__flyState) {
+      conn.send({ type: 'state', speed: window.__flyState.simSpeed, autopilot: !!window.__flyState.autopilot });
+    }
+  }, 1000);
 
   // 脈衝相位推進，讓小幅度搖桿間歇作用
   pulseTimer = setInterval(function () {
