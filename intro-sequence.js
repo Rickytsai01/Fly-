@@ -47,7 +47,7 @@
     try {
       var Ctx = window.AudioContext || window.webkitAudioContext;
       var ctx = new Ctx();
-      var master = ctx.createGain(); master.gain.value = 0.16;
+      var master = ctx.createGain(); master.gain.value = 0.45; // 手機喇叭也聽得清楚，但經壓縮器不刺耳
       var comp = ctx.createDynamicsCompressor();
       master.connect(comp); comp.connect(ctx.destination);
       music = { ctx: ctx, master: master, muted: false, timer: null, step: 0 };
@@ -67,7 +67,7 @@
             o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = detune;
             flt.type = 'lowpass'; flt.frequency.value = 900;
             g.gain.setValueAtTime(0, when);
-            g.gain.linearRampToValueAtTime(0.016, when + dur * 0.35);
+            g.gain.linearRampToValueAtTime(0.028, when + dur * 0.35);
             g.gain.linearRampToValueAtTime(0, when + dur);
             o.connect(flt); flt.connect(g); g.connect(master);
             o.start(when); o.stop(when + dur + 0.05);
@@ -82,7 +82,7 @@
         pad(chord, t0, beat * 4);
         for (var i = 0; i < 8; i++) {
           var f = chord[i % 3] * (i >= 6 ? 2 : 1);
-          note(f, t0 + i * beat / 2, beat * 0.9, 'triangle', 0.055);
+          note(f, t0 + i * beat / 2, beat * 0.9, 'triangle', 0.09);
         }
         note(chord[0] / 2, t0, beat * 2, 'sine', 0.05);
         music.step++;
@@ -151,7 +151,7 @@
   musicBtn.addEventListener('click', function () {
     if (!music) { startMusic(); musicBtn.textContent = '🎵 音樂：開'; return; }
     music.muted = !music.muted;
-    music.master.gain.value = music.muted ? 0 : 0.16;
+    music.master.gain.value = music.muted ? 0 : 0.45;
     musicBtn.textContent = music.muted ? '🔇 音樂：關' : '🎵 音樂：開';
   });
 
@@ -194,7 +194,8 @@
     mapLayer.appendChild(bar);
     var barFill = bar.querySelector('i');
 
-    window.__flyIntroOrbit = { active: true, angle: -Math.PI / 2, radius: 9200, height: 1500, centerX: -1800, centerZ: 6600, lookY: 80 };
+    // 鏡頭拉高拉遠並置中全島（含澎湖）：島嶼範圍約 x -16365..7804、z -2454..35249，中心約 (-4300,16400)
+    window.__flyIntroOrbit = { active: true, angle: -Math.PI / 2, radius: 26500, height: 19500, centerX: -4300, centerZ: 16400, lookY: 0 };
     var t0 = performance.now();
     function frame(now) {
       if (stage !== 'MAP') return;
@@ -202,8 +203,8 @@
       var p = Math.min(1, t / MAP_SECONDS);
       var eased = p * p * (3 - 2 * p);
       window.__flyIntroOrbit.angle = -Math.PI / 2 + eased * Math.PI * 2;
-      window.__flyIntroOrbit.radius = 9200 - eased * 1400;
-      window.__flyIntroOrbit.height = 1500 - eased * 500;
+      window.__flyIntroOrbit.radius = 26500 - eased * 2500;
+      window.__flyIntroOrbit.height = 19500 - eased * 1800;
       barFill.style.width = (p * 100) + '%';
       var idx = Math.min(els.length - 1, Math.floor(t / (MAP_SECONDS / els.length)));
       els.forEach(function (item, i) { item.el.className = 'marker ' + (i <= idx ? 'lit' : 'dim'); });
