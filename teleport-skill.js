@@ -174,14 +174,37 @@
     // 最終保險：任何情況下 3 秒內結束 casting，避免按鈕卡在「傳送中…」
     setTimeout(function () { if (casting) { casting = false; updateBtn(); } }, 3000);
     updateBtn();
+    // 冷卻結束時主動刷新按鈕，確保一定能再次施放
+    setTimeout(updateBtn, COOLDOWN_MS + 50);
     playAnimation(function () {
       var distWorld = DISTANCE_KM * 1000 * M_TO_WORLD;
       gameState.pos.x += Math.sin(gameState.heading) * distWorld;
       gameState.pos.z -= Math.cos(gameState.heading) * distWorld;
+      // 新位置地形可能比目前高度高（例如機場附近低空傳送進丘陵）：
+      // 抬升到地形上方安全高度，避免傳送後埋進地底、觸地墜毀，
+      // 造成場景看不見且技能之後不能再用。
+      var game = window.__flyGame || null;
+      if (game && typeof game.getTerrainGroundHeightWorld === 'function') {
+        var groundY = game.getTerrainGroundHeightWorld(gameState.pos.x, gameState.pos.z);
+        var minY = groundY + 12; // 地形上方 120 m
+        if (Number.isFinite(minY) && gameState.pos.y < minY) gameState.pos.y = minY;
+      }
+      gameState.onGround = false;
+      if (typeof gameState.liftoffGraceTimer === 'number') {
+        gameState.liftoffGraceTimer = Math.max(gameState.liftoffGraceTimer, 1.2);
+      }
+      if (typeof gameState.verticalSpeedMs === 'number' && gameState.verticalSpeedMs < 0) {
+        gameState.verticalSpeedMs = 0;
+      }
+      // 立刻依新位置串流地形圖磚，機場/樹木/建築物才會正常顯示
+      if (game && typeof game.refreshTerrainAt === 'function') game.refreshTerrainAt();
     }).then(function () {
       casting = false;
       updateBtn();
       showMsg('🌀 傳送成功！向前移動 ' + DISTANCE_KM + ' km');
+    }, function () {
+      casting = false;
+      updateBtn();
     });
   }
 

@@ -267,6 +267,11 @@
     }, 250);
     tpBtn.disabled = true;
     document.getElementById('tpState').textContent = '冷卻 10s';
+    // 保險：就算 interval 被節流，冷卻結束也一定解除 disabled，可再次施放
+    setTimeout(function () {
+      tpBtn.disabled = false;
+      document.getElementById('tpState').textContent = '5km';
+    }, 10050);
   });
 
   document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
