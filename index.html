@@ -682,6 +682,7 @@
   </div>
 
   <script src="./flight-physics.js"></script>
+  <script src="./weather-events.js"></script>
   <script src="./gamepad-controls.js"></script>
   <script id="embeddedUserPrefs" type="application/json">{}</script>
 
@@ -944,6 +945,7 @@
         onGround: true, liftoffGraceTimer: 0, touchdownStage: 'NONE', touchdownTimer: 0, touchdownPitch: 0, gearCompression: 0, touchdownSmoke: null,
         unpoweredDive: false, diveRecoveryHold: 0, diveTimer: 0, diveRollBias: 0,
         birdStruck: false, inStormCell: false, lightningCooldown: 0, lightningEffectTimer: 0,
+        birdStrikeCount: 0, birdDamage: 0, birdWarnCooldown: 0, birdSpawnTimer: 18, cloudState: 'CLEAR', turbulenceLevel: 0, turbulenceLabel: '無', cbWarned: false,
         lastAnnouncedKmBracket: 9999, lastTouchdownVs: -160,
         mouseNormX: 0, mouseNormY: 0, joyX: 0, joyY: 0, keys: {}, physicalKeysDown: {}, manualInputRearmRequired: false,
         autoLandRequested: false, autoLandCaptured: false, autoLandFinalCaptured: false, autoLandRunwayReverse: false, atcLast: "", atcCleared: false, atcPhaseAnnounced: "", atcApproachAreaAnnounced: false, timeOfDay: 0, autoTimeCycleTimer: 0, windShearCooldown: 0,
@@ -1355,7 +1357,8 @@
           const cluster = new THREE.Group();
           const cx = (Math.random() - 0.5) * 28000;
           const cz = -4000 + Math.random() * 24000;
-          const cy = 280 + Math.random() * 240;
+          const cy = 120 + Math.random() * 260;
+          cloudVolumes.push({ x: cx, z: cz, y: cy, radius: 240, halfHeight: 48 });
           const puffs = 3 + Math.floor(Math.random() * 4);
           for (let p = 0; p < puffs; p++) {
             const m = new THREE.Mesh(puffGeo, puffMat);
@@ -1595,6 +1598,7 @@
         scene.add(group);
       }
 
+      const cloudVolumes = []; // 一般雲體登記：供進雲亂流判定（x/z/y 世界單位）
       const stormCells = [];
       const birdFlocks = [];
       const hazardGroup = new THREE.Group();
@@ -1667,22 +1671,17 @@
           boltLine.visible = false; cellGroup.add(boltLine);
 
           hazardGroup.add(cellGroup);
-          stormCells.push({ x: cx, z: cz, radius, topAlt: baseAlt + 230, glowMesh: cloudGlow, boltLine, flashTimer: 1 + Math.random() * 4 });
+          stormCells.push({ x: cx, z: cz, radius, baseAlt, topAlt: baseAlt + 230, glowMesh: cloudGlow, boltLine, flashTimer: 1 + Math.random() * 4 });
         }
 
-        const numFlocks = 12;
-        const birdBodyMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-        const birdWingMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
-
-        for (let f = 0; f < numFlocks; f++) {
-          const t = 0.14 + (f / numFlocks) * 0.72;
-          const fx = THREE.MathUtils.lerp(dep.x, arr.x, t) + (Math.random() - 0.5) * 360;
-          const fz = THREE.MathUtils.lerp(dep.z, arr.z, t) + (Math.random() - 0.5) * 360;
-          const fy = 28 + Math.random() * 125;
-
+        // 鳥群：現實中絕大多數鳥擊在機場附近低空（起飛爬升/進場），
+        // 因此鳥群主要生成在出發/目的地機場周邊低空，少數在航線低空。
+        // 舊版生成在航線中段 280-1530 m、鳥體縮到 0.08 倍幾乎看不到也撞不到。
+        window.__flyMakeBirdFlock = function (fx, fy, fz, heading) {
+          const birdBodyMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+          const birdWingMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
           const flockGroup = new THREE.Group();
           flockGroup.position.set(fx, fy, fz);
-
           const birds = [];
           const birdCount = 9 + Math.floor(Math.random() * 6);
           for (let b = 0; b < birdCount; b++) {
@@ -1697,14 +1696,33 @@
             const wingR = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.45), birdWingMat);
             wingR.position.x = 0.7;
             bObj.add(body, wingL, wingR);
-            bObj.scale.setScalar(0.08); // 10 m/world unit: bird geometry is reduced to a real-world scale.
+            bObj.scale.setScalar(0.34); // 看得見的鳥群大小（舊版 0.08 幾乎不可見）
             flockGroup.add(bObj);
             birds.push({ wingL, wingR, phase: Math.random() * Math.PI * 2 });
           }
-
           hazardGroup.add(flockGroup);
-          const routeHeading = Math.atan2(arr.x - dep.x, -(arr.z - dep.z));
-          birdFlocks.push({ group: flockGroup, birds, heading: routeHeading + (Math.random() - 0.5) * 1.1, speed: (4.0 + Math.random() * 2.2) * M_TO_WORLD, hitCooldown: 0 });
+          // 鳥體重：多數小型鳥，少數大型水鳥（影響撞擊嚴重度）
+          const birdMassKg = Math.random() < 0.72 ? 0.25 + Math.random() * 0.9 : 1.4 + Math.random() * 3.1;
+          const flock = { group: flockGroup, birds, heading, speed: (8 + Math.random() * 7) * M_TO_WORLD, hitCooldown: 0, birdMassKg, warned: false };
+          birdFlocks.push(flock);
+          return flock;
+        };
+        const makeFlock = window.__flyMakeBirdFlock;
+        const flockNearAirport = (ap) => {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 60 + Math.random() * 520; // 機場周邊 0.6-5.8 km
+          const fx = ap.x + Math.sin(ang) * dist;
+          const fz = ap.z - Math.cos(ang) * dist;
+          const fy = (ap.groundY || 0) + 3 + Math.random() * 30; // 地面以上 30-330 m
+          makeFlock(fx, fy, fz, ang + Math.PI / 2 + (Math.random() - 0.5));
+        };
+        for (let f = 0; f < 5; f++) flockNearAirport(dep);
+        for (let f = 0; f < 5; f++) flockNearAirport(arr);
+        for (let f = 0; f < 4; f++) {
+          const t = 0.18 + (f / 4) * 0.64;
+          const fx = THREE.MathUtils.lerp(dep.x, arr.x, t) + (Math.random() - 0.5) * 500;
+          const fz = THREE.MathUtils.lerp(dep.z, arr.z, t) + (Math.random() - 0.5) * 500;
+          makeFlock(fx, 14 + Math.random() * 70, fz, Math.random() * Math.PI * 2);
         }
       }
 
@@ -1746,14 +1764,18 @@
       }
 
       function triggerLightningStrike() {
-        // Lightning normally does not make an aircraft instantly roll over or dive.
-        // Model a brief flash/thunder and a short-lived avionics disturbance instead.
+        // 現實雷擊：法拉第籠效應下電流沿機身外殼通過，多半不致命；
+        // 閃光（常為多次回擊）、雷聲依距離延遲、短暫電氣/儀表干擾。
         const flash = document.getElementById('lightningFlash');
-        flash.style.opacity = '0.16';
-        SoundEngine.playThunder();
-        setTimeout(() => { flash.style.opacity = '0'; }, 120);
+        flash.style.opacity = '0.22';
+        setTimeout(() => { flash.style.opacity = '0.05'; }, 90);
+        setTimeout(() => { flash.style.opacity = '0.18'; }, 170);
+        setTimeout(() => { flash.style.opacity = '0'; }, 300);
+        const delay = window.FlyWeatherEvents
+          ? window.FlyWeatherEvents.thunderDelaySeconds(state.cbDistanceM || 800) : 1;
+        setTimeout(() => SoundEngine.playThunder(), delay * 1000);
         state.lightningEffectTimer = 2.2;
-        showNavToast('⚡ 遭遇雷擊：機體未立即失控，請保持姿態並檢查儀表與飛行狀態。');
+        showNavToast('⚡ 遭遇雷擊：電流沿機身外殼通過（法拉第籠），短暫儀表干擾，請保持姿態並盡快脫離積雨雲。');
       }
 
       const worldPlaneGroup = new THREE.Group();
@@ -2256,7 +2278,7 @@
         updateWindControlsUI();
         state.autopilot = false; state.apPhase = 'OFF'; state.apDisconnectReason = ''; state.apTerrainUnsafeTimer = 0; state.apTerrainWarningShown = false; state.apDeparturePlanInitialized = false; state.apDepartureBlocked = false; state.apDepartureTerrainTimer = 0; state.apDepartureHeading = 0; state.apDepartureRunwayHeading = 0; state.apInitialClimbActive = false; state.apInitialClimbStableTimer = 0; state.apInitialClimbEarlyTurn = false; state.apInitialClimbWarningShown = false; state.apRouteRetryTimer = 0; state.apTerrainPlan = null; state.apTerrainTimer = 0; state.autoLandRequested = false; state.autoLandCaptured = false; state.autoLandFinalCaptured = false; state.autoLandRunwayReverse = false;
         state.unpoweredDive = false; state.diveRecoveryHold = 0; state.diveTimer = 0;
-        state.birdStruck = false; state.inStormCell = false; state.windShearCooldown = 0; state.autoTimeCycleTimer = 0; state.lastAnnouncedKmBracket = 9999; state.keys = {};
+        state.birdStruck = false; state.birdStrikeCount = 0; state.birdDamage = 0; state.birdSpawnTimer = 16; state.birdWarnCooldown = 0; state.cloudState = 'CLEAR'; state.turbulenceLevel = 0; state.inStormCell = false; state.windShearCooldown = 0; state.autoTimeCycleTimer = 0; state.lastAnnouncedKmBracket = 9999; state.keys = {};
 
         const { fuelMaxRangeKm, cruiseAltM } = computeRouteStats();
         state.cruiseAltM = cruiseAltM;
@@ -2402,7 +2424,7 @@
           resIcon.textContent = '🏆';
           resTitle.textContent = '目的地航班圓滿達成！';
           resTitle.className = 'text-xl font-black text-emerald-400';
-          resSubtitle.textContent = `旅客已平安抵達 ${arr.name}，航空薪資與著陸獎金已入帳`;
+          resSubtitle.textContent = `旅客已平安抵達 ${arr.name}，航空薪資與著陸獎金已入帳` + (state.birdStrikeCount ? `（本趟鳥擊 ${state.birdStrikeCount} 次，落地後需檢查引擎與擋風玻璃）` : '');
           document.getElementById('resVs').className = 'mono font-bold text-emerald-400';
           document.getElementById('resBasePay').textContent = `+NT$ ${basePay.toLocaleString()}`;
           document.getElementById('resBonusPay').textContent = `+NT$ ${smoothBonus.toLocaleString()}`;
@@ -2810,9 +2832,10 @@
         const altM = altWorld * WORLD_TO_M;
         const ceilingRatio = altM / spec.serviceCeilingM;
 
-        const ceilingPowerFactor = spec.id === 'prop'
+        const ceilingPowerFactor = (spec.id === 'prop'
           ? THREE.MathUtils.clamp(1.0 - Math.pow(Math.max(0, ceilingRatio), 1.65) * 0.88, 0.08, 1.0)
-          : THREE.MathUtils.clamp(1.0 - Math.pow(Math.max(0, ceilingRatio), 2.2) * 0.82, 0.14, 1.0);
+          : THREE.MathUtils.clamp(1.0 - Math.pow(Math.max(0, ceilingRatio), 2.2) * 0.82, 0.14, 1.0))
+          * (1 - 0.55 * (state.birdDamage || 0)); // 鳥擊引擎損傷造成推力下降
 
         if (!state.onGround) {
           const targetHdgDeg = ((Math.round(Math.atan2(dxArr, -dzArr) * 180 / Math.PI) % 360) + 360) % 360;
@@ -3301,10 +3324,16 @@
         } else {
           if (state.liftoffGraceTimer > 0) state.liftoffGraceTimer = Math.max(0, state.liftoffGraceTimer - dt);
           state.verticalSpeedMs = physicsStep.verticalSpeedMs;
-          // 亂流/風切：陣風越強、越低空、越接近風暴胞，垂直擾動越大。
-          const turbIntensity = (state.windGustKts * 0.14 + (state.inStormCell ? 2.2 : 0)) * (altM < 600 ? 1 : 0.45);
-          const turbMs = FlightPhysics.turbulenceVerticalMs(state.windClockSec, turbIntensity);
+          // 亂流（現實分級）：強亂流只在積雨雲內，雲外僅輕微陣風。
+          // 垂直陣風 + 姿態擾動 + 空速波動，強度依 weather-events 分級。
+          const turbMs = FlightPhysics.turbulenceVerticalMs(state.windClockSec, state.turbVerticalMs || 0);
           state.verticalSpeedMs += turbMs * Math.min(1, dt * 2.2);
+          if ((state.turbulenceLevel || 0) >= 2) {
+            const shake = Math.sin(state.windClockSec * 7.3) * 0.6 + Math.sin(state.windClockSec * 11.7) * 0.4;
+            state.roll = THREE.MathUtils.clamp(state.roll + shake * (state.turbRollRad || 0) * dt * 3.2, -1.1, 1.1);
+            state.pitch = THREE.MathUtils.clamp(state.pitch + Math.cos(state.windClockSec * 6.1) * (state.turbRollRad || 0) * 0.55 * dt * 3.2, -0.7, 0.7);
+            state.speed = Math.max(0, state.speed + Math.sin(state.windClockSec * 5.3) * (state.turbSpeedKts || 0) * dt * 0.55);
+          }
           if (state.windShearCooldown > 0) state.windShearCooldown -= rawDt;
           if (Math.abs(turbMs) > 1.6 && altM < 600 && state.windShearCooldown <= 0) {
             state.windShearCooldown = 8;
@@ -3332,13 +3361,20 @@
           if (smoke.userData.life <= 0) { scene.remove(smoke); smoke.geometry.dispose(); smoke.material.dispose(); state.touchdownSmoke = null; }
         }
         if (state.lightningEffectTimer > 0) state.lightningEffectTimer = Math.max(0, state.lightningEffectTimer - rawDt);
-        if (state.inStormCell && !state.onGround) {
-          // Storm visuals and lightning remain, but configured wind never changes aircraft speed randomly.
+        if ((state.inStormCell || state.nearStormCell) && !state.onGround && state.phase === 'FLIGHT') {
+          // 雷擊現實邏輯：只在積雨雲內/緊鄰，冰點層附近機率最高；
+          // 雲外晴空不會雷擊。法拉第籠效應下多半不致命。
           state.lightningCooldown -= rawDt;
           if (state.lightningCooldown <= 0) {
-            state.lightningCooldown = 2.0 + Math.random() * 2.5;
-            if (Math.random() < 0.55) {
+            const tempC = FlightPhysics.isaAtmosphere(altM, state.isaDeltaC ?? 8).temperatureC;
+            const chance = window.FlyWeatherEvents
+              ? window.FlyWeatherEvents.lightningChancePerSecond({ inCb: state.inStormCell, nearCb: state.nearStormCell, cbCoreFactor: state.cbCoreFactor || 0, tempC })
+              : 0;
+            if (Math.random() < chance * 2.5) {
               triggerLightningStrike();
+              state.lightningCooldown = 6 + Math.random() * 9;
+            } else {
+              state.lightningCooldown = 2.5;
             }
           }
         }
@@ -3446,6 +3482,9 @@
 
       function updateVisualHazards(dt, rawDt) {
         let insideAnyStorm = false;
+        let nearAnyStorm = false;
+        let cbCoreFactor = 0;
+        let cbDistanceM = Infinity;
         for (let i = 0; i < stormCells.length; i++) {
           const sc = stormCells[i];
           sc.flashTimer -= rawDt;
@@ -3460,10 +3499,42 @@
             if (sc.boltLine) sc.boltLine.visible = sc.boltLine.material.opacity > 0.01;
           }
           const distXZ = Math.hypot(state.pos.x - sc.x, state.pos.z - sc.z);
-          if (distXZ < sc.radius && state.pos.y < sc.topAlt) insideAnyStorm = true;
+          cbDistanceM = Math.min(cbDistanceM, distXZ * WORLD_TO_M);
+          const inAltBand = state.pos.y > (sc.baseAlt || 100) - 35 && state.pos.y < sc.topAlt;
+          if (distXZ < sc.radius && inAltBand) {
+            insideAnyStorm = true;
+            cbCoreFactor = Math.max(cbCoreFactor, 1 - distXZ / sc.radius);
+          } else if (distXZ < sc.radius * 1.25 && inAltBand) nearAnyStorm = true;
         }
-
+        // 一般雲體：進雲才有雲中亂流（現實中雲外晴空多半平穩）
+        let inCloud = false;
+        for (let i = 0; i < cloudVolumes.length; i++) {
+          const cv = cloudVolumes[i];
+          if (Math.abs(state.pos.y - cv.y) < cv.halfHeight &&
+              Math.hypot(state.pos.x - cv.x, state.pos.z - cv.z) < cv.radius) { inCloud = true; break; }
+        }
         state.inStormCell = insideAnyStorm && state.phase === 'FLIGHT';
+        state.nearStormCell = nearAnyStorm && state.phase === 'FLIGHT';
+        state.cbCoreFactor = cbCoreFactor;
+        state.cbDistanceM = cbDistanceM;
+        const prevCloudState = state.cloudState;
+        state.cloudState = state.inStormCell ? 'CB' : inCloud ? 'CLOUD' : 'CLEAR';
+        const aglForTurbM = Math.max(0, (state.pos.y - getTerrainGroundHeightWorld(state.pos.x, state.pos.z)) * WORLD_TO_M);
+        const turb = window.FlyWeatherEvents
+          ? window.FlyWeatherEvents.classifyTurbulence({ inCb: state.inStormCell, nearCb: state.nearStormCell, cbCoreFactor, inCloud, gustKts: state.windGustKts, aglM: aglForTurbM })
+          : { level: 0, label: '無', verticalMs: 0, rollRad: 0, speedKts: 0 };
+        if (turb.level !== state.turbulenceLevel && state.phase === 'FLIGHT' && !state.onGround && turb.level >= 2) {
+          showNavToast(`🌩️ 亂流${turb.label}：${state.cloudState === 'CB' ? '積雨雲內強對流' : '雲中/積雨雲附近'}，保持姿態、減速至亂流穿越速度，建議繞避積雨雲`);
+        }
+        state.turbulenceLevel = turb.level;
+        state.turbulenceLabel = turb.label;
+        state.turbVerticalMs = turb.verticalMs;
+        state.turbRollRad = turb.rollRad;
+        state.turbSpeedKts = turb.speedKts;
+        if (state.cloudState === 'CB' && prevCloudState !== 'CB' && state.phase === 'FLIGHT' && !state.onGround) {
+          showNavToast('⛈️ 進入積雨雲（CB）：強亂流、雷擊與冰雹風險，現實程序應立即繞避或脫離雲體');
+          atcSay('注意，前方積雨雲活動，建議繞飛避開強對流區。', '天氣警告');
+        }
 
         if (state.inStormCell) {
           scene.background.lerp(new THREE.Color(0x1e293b), Math.min(1, rawDt * 2.5));
@@ -3489,6 +3560,31 @@
           rainPoints.visible = false;
         }
 
+        // 動態鳥群遭遇：低空且接近機場時，定期在前方生成橫越航路的鳥群，
+        // 風險依高度/距機場距離（現實統計），會遇到但不是每趟必撞，
+        // 玩家看到警告可轉向避開。
+        if (state.phase === 'FLIGHT' && !state.onGround && window.__flyMakeBirdFlock) {
+          state.birdSpawnTimer -= rawDt;
+          if (state.birdWarnCooldown > 0) state.birdWarnCooldown -= rawDt;
+          if (state.birdSpawnTimer <= 0) {
+            state.birdSpawnTimer = 26 + Math.random() * 30;
+            const groundY = getTerrainGroundHeightWorld(state.pos.x, state.pos.z);
+            const aglM = Math.max(0, (state.pos.y - groundY) * WORLD_TO_M);
+            let distAirportKm = Infinity;
+            for (const ap of AIRPORTS) distAirportKm = Math.min(distAirportKm, Math.hypot(state.pos.x - ap.x, state.pos.z - ap.z) * WORLD_TO_KM);
+            const risk = window.FlyWeatherEvents
+              ? window.FlyWeatherEvents.birdRiskFactor({ aglM, distAirportKm }) : 0;
+            if (risk > 0.22 && Math.random() < risk * 0.7 && birdFlocks.length < 24) {
+              const ahead = 95 + Math.random() * 75; // 前方 0.95-1.7 km
+              const lateral = (Math.random() - 0.5) * 150;
+              const fx = state.pos.x + Math.sin(state.heading) * ahead + Math.cos(state.heading) * lateral;
+              const fz = state.pos.z - Math.cos(state.heading) * ahead + Math.sin(state.heading) * lateral;
+              const fy = state.pos.y + (Math.random() - 0.5) * 2.6;
+              const crossHeading = state.heading + (Math.random() < 0.5 ? 1 : -1) * (1.05 + Math.random() * 0.85);
+              window.__flyMakeBirdFlock(fx, fy, fz, crossHeading);
+            }
+          }
+        }
         const wingFlapTime = performance.now() * 0.014;
         for (let f = 0; f < birdFlocks.length; f++) {
           const fl = birdFlocks[f];
@@ -3503,7 +3599,15 @@
             bd.wingR.rotation.z = -flap;
           }
           if (fl.hitCooldown > 0) fl.hitCooldown -= rawDt;
-          if (state.phase === 'FLIGHT' && !state.onGround && fl.hitCooldown <= 0 && !state.birdStruck) {
+          const flockDistWorld = Math.hypot(state.pos.x - fl.group.position.x, state.pos.z - fl.group.position.z);
+          if (state.phase === 'FLIGHT' && !state.onGround && !fl.warned && flockDistWorld < 165 &&
+              Math.abs(state.pos.y - fl.group.position.y) < 14 && state.birdWarnCooldown <= 0) {
+            fl.warned = true;
+            state.birdWarnCooldown = 25;
+            showNavToast('🪽 鳥群警告：前方低空有鳥群活動，請留意並考慮轉向避開');
+            atcSay('注意，機場周邊鳥群活動，請留意前方。', '鳥群警告');
+          }
+          if (state.phase === 'FLIGHT' && !state.onGround && fl.hitCooldown <= 0) {
             // Test relative swept motion for a close physical encounter. World-unit thresholds
             // match the scaled bird flock and aircraft model (1 world unit = 10 m).
             const birdVx = Math.sin(fl.heading) * fl.speed;
@@ -3519,10 +3623,25 @@
               : 0;
             const horizontalDistance = Math.hypot(startX + relativeVx * closestTime, startZ + relativeVz * closestTime);
             const verticalDistance = Math.abs(state.pos.y + state.verticalSpeedMs * M_TO_WORLD * closestTime - fl.group.position.y);
-            if (horizontalDistance < 5.0 && verticalDistance < 1.0) {
-              fl.hitCooldown = 30;
-              triggerEngineFlameoutDive(true);
-              showNavToast('🪽 鳥擊！引擎可能受損，請依照程序控制飛機並準備緊急降落。');
+            if (horizontalDistance < 4.2 && verticalDistance < 1.25) {
+              fl.hitCooldown = 45;
+              const sev = window.FlyWeatherEvents
+                ? window.FlyWeatherEvents.birdStrikeSeverity(state.speed, fl.birdMassKg || 0.5)
+                : { damage: 0.5, level: 'medium' };
+              state.birdStrikeCount = (state.birdStrikeCount || 0) + 1;
+              state.birdDamage = Math.max(state.birdDamage || 0, sev.damage);
+              state.birdStruck = true;
+              document.getElementById('birdCrackOverlay').style.opacity = sev.level === 'light' ? '0.55' : '1';
+              SoundEngine.playBirdImpact();
+              if (sev.level === 'severe') {
+                triggerEngineFlameoutDive(true);
+                showNavToast('🪽 嚴重鳥擊！大型鳥撞擊造成引擎失效，請控制姿態準備緊急降落。');
+              } else if (sev.level === 'medium') {
+                state.roll += (Math.random() < 0.5 ? -1 : 1) * 0.08;
+                showNavToast('🪽 鳥擊！引擎推力受損下降，擋風玻璃受損，請檢查儀表並考慮返場。');
+              } else {
+                showNavToast('🪽 輕微鳥擊：機身/擋風玻璃受損，引擎暫無明顯異常，請持續監控。');
+              }
             }
           }
         }
@@ -5044,7 +5163,7 @@
         terrainTilePending.set(key,task);
       }
       function updateHighDetailTerrain(now) {
-        if(!terrainTileIndex||!terrainTileGroup||state.phase!=='FLIGHT') return;
+        if(!terrainTileIndex||!terrainTileGroup||state.phase==='ENDED') return; // 選單/登機也預載機場周邊 20m 圖磚
         if(now-terrainTileLastUpdate<250) return;
         terrainTileLastUpdate=now;
         const x=state.pos.x,z=state.pos.z;
@@ -5060,10 +5179,17 @@
           const rec=terrainTileRecords.get(`${centerR+dr}:${centerC+dc}`);
           if(rec) loadTerrainTile(rec);
         }
+        // 航向前方預載一排圖磚，高速/傳送後地形不缺塊
+        const aheadR=centerR+Math.round(-Math.cos(state.heading))*(radius+1);
+        const aheadC=centerC+Math.round(Math.sin(state.heading))*(radius+1);
+        for(let k=-radius;k<=radius;k++){
+          const rec=terrainTileRecords.get(`${aheadR+k}:${aheadC}`) || terrainTileRecords.get(`${aheadR}:${aheadC+k}`);
+          if(rec) loadTerrainTile(rec);
+        }
         // Bound GPU and CPU memory as the aircraft moves across the map.
         for(const [key,item] of terrainTileCache){
           const [r,c]=key.split(':').map(Number);
-          if(Math.abs(r-centerR)>radius+1||Math.abs(c-centerC)>radius+1){
+          if(Math.abs(r-centerR)>radius+2||Math.abs(c-centerC)>radius+2){
             terrainTileGroup.remove(item.mesh); item.mesh.geometry.dispose(); item.mesh.material.dispose(); terrainTileCache.delete(key);
           }
         }
@@ -5098,7 +5224,7 @@
           if (!data || data.schema !== 'tw-flightsim-map-v1' || !Array.isArray(data.elevation)) throw new Error('unsupported map data');
           taiwanMapData = data;
           const has20mTiles=await loadTerrainTileIndex();
-          setMapDataStatus(true, `DTM 圖幅 ${data.metadata?.demTileCount ?? '未知'}；概覽網格 ${data.width}×${data.height}；20m串流圖磚 ${has20mTiles?(terrainTileIndex?.tileCount??0):'未安裝'}；建物 ${data.buildings?.length??0} 筆；土地覆蓋圖幅 ${data.metadata?.landcoverTileCount??0}`);
+          setMapDataStatus(true, `DTM 圖幅 ${data.metadata?.demTileCount ?? '未知'}；概覽網格 ${data.width}×${data.height}；20m串流圖磚 ${has20mTiles?(terrainTileIndex?.tileCount??0):'未安裝'}；建物清冊 ${data.buildings?.length??0} 筆（無清冊時依 DEM 高程/坡度推導聚落與植被）；土地覆蓋圖幅 ${data.metadata?.landcoverTileCount??0}；DEM 未涵蓋澎湖馬公，該區用既有離島模型`);
           if (data.airports) data.airports.forEach(p => {
             const ap=AIRPORTS.find(a=>a.code===p.code);
             if(ap){ap.x=p.x;ap.z=p.z;if(Number.isFinite(p.elevation))ap.groundY=Math.max(0,p.elevation/10);}
@@ -5185,7 +5311,8 @@
         const puffMat=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:0.78,depthWrite:false});
         for(let i=0;i<38;i++){
           const cluster=new THREE.Group();
-          const cx=(Math.random()-0.5)*30000, cz=-9000+Math.random()*33000, cy=280+Math.random()*260;
+          const cx=(Math.random()-0.5)*30000, cz=-9000+Math.random()*33000, cy=120+Math.random()*260;
+          cloudVolumes.push({ x: cx, z: cz, y: cy, radius: 240, halfHeight: 48 });
           const count=3+Math.floor(Math.random()*4);
           for(let j=0;j<count;j++){
             const puff=new THREE.Mesh(puffGeo,puffMat);
@@ -5225,6 +5352,7 @@
           const hasLandcover=Number(data.metadata?.landcoverTileCount||0)>0; const lc=hasLandcover?(data.landcover?.[i]??0):0; const c=new THREE.Color();
           // Land-cover codes: 1 forest, 2 shrub/grass, 3 agriculture, 4 built-up, 5 water, 6 bare/rock.
           if(lc===1)c.setHex(0x174b2c); else if(lc===2)c.setHex(0x56834b); else if(lc===3)c.setHex(0x8c9a48); else if(lc===4)c.setHex(0x777b7e); else if(lc===5)c.setHex(0x247eaa); else if(lc===6)c.setHex(0x77736c);
+          else if(elev<=0)c.setHex(0x1d6f96); else if(elev<=4)c.setHex(0xd8c690); // 海岸線：水面與沙灘帶（依他的 DEM 高程）
           else if(elev>3000)c.setHex(0xe8e7df); else if(elev>1800)c.setHex(0x66645a); else if(elev>500)c.setHex(0x245c36); else if(elev>80)c.setHex(0x56804a); else c.setHex(0x9a9b62);
           // Subtle analytical hillshade from neighbouring DTM samples, not a painted mountain texture.
           const gx=(elevAt(srcRow,srcCol+1)-elevAt(srcRow,srcCol-1))/(2*dxMeters);
@@ -5327,29 +5455,65 @@
           window.setTimeout(()=>loadNlscTexture(url).then(tex=>buildAirportOrthoMesh(data,ap,tex)).catch(err=>console.warn(`NLSC orthophoto ${cfg.code} unavailable`,err)),index*650);
         });
       }
+      // 地圖補完：他的地圖檔只有 DEM 高程（landcover 只有水/未知、建物 0 筆），
+      // 因此以他的高程+坡度推導森林/農地/聚落位置，不引入外來資料。
+      // 推導結果是程序化佈置，非實測建物/植被清冊。
+      function derivedClassAt(data, row, col) {
+        const w=data.width, hgt=data.height;
+        const i=row*w+col, elev=Number(data.elevation[i])||0;
+        if (Number(data.metadata?.landcoverTileCount||0)>0 && Array.isArray(data.landcover)) return data.landcover[i]??0;
+        const dxM=Math.max(1,(data.bounds.xMax-data.bounds.xMin)*10/(w-1));
+        const dzM=Math.max(1,(data.bounds.zMax-data.bounds.zMin)*10/(hgt-1));
+        const eL=Number(data.elevation[row*w+Math.max(0,col-1)])||0, eR=Number(data.elevation[row*w+Math.min(w-1,col+1)])||0;
+        const eU=Number(data.elevation[Math.max(0,row-1)*w+col])||0, eD=Number(data.elevation[Math.min(hgt-1,row+1)*w+col])||0;
+        const slope=Math.hypot((eR-eL)/(2*dxM),(eD-eU)/(2*dzM));
+        return window.FlyWeatherEvents ? window.FlyWeatherEvents.deriveLandcoverClass(elev,slope) : 0;
+      }
+      function nearAnyAirport(x,z,radiusWorld) {
+        for (const ap of AIRPORTS) if (Math.hypot(x-ap.x,z-ap.z)<radiusWorld) return true;
+        return false;
+      }
       function buildDataDrivenVegetation(data) {
-        if(Number(data.metadata?.landcoverTileCount||0)<=0||!Array.isArray(data.landcover)||data.landcover.length!==data.width*data.height)return;
+        if(!Array.isArray(data.elevation)||data.elevation.length!==data.width*data.height)return;
         const treeGeo=new THREE.ConeGeometry(1,1,5), shrubGeo=new THREE.SphereGeometry(1,5,4);
         const treeMat=new THREE.MeshStandardMaterial({color:0x1c5733,roughness:1});
         const shrubMat=new THREE.MeshStandardMaterial({color:0x477b43,roughness:1});
-        const max=likelyLowPower?24000:100000, trees=new THREE.InstancedMesh(treeGeo,treeMat,max), shrubs=new THREE.InstancedMesh(shrubGeo,shrubMat,max); trees.frustumCulled=false; shrubs.frustumCulled=false;
-        const dummy=new THREE.Object3D(), w=data.width, h=data.height, total=w*h, stride=Math.max(1,Math.floor(Math.sqrt(total/max)));
+        const max=likelyLowPower?22000:65000, trees=new THREE.InstancedMesh(treeGeo,treeMat,max), shrubs=new THREE.InstancedMesh(shrubGeo,shrubMat,Math.floor(max*0.6)); trees.frustumCulled=false; shrubs.frustumCulled=false;
+        const dummy=new THREE.Object3D(), w=data.width, hgt=data.height, total=w*hgt, stride=Math.max(1,Math.floor(Math.sqrt(total/max)));
         let tn=0,sn=0;
-        for(let row=0;row<h;row+=stride) for(let col=0;col<w;col+=stride){
-          const i=row*w+col, cls=data.landcover[i]; if(cls!==1&&cls!==2)continue;
-          const x=data.bounds.xMin+(data.bounds.xMax-data.bounds.xMin)*col/(w-1), z=data.bounds.zMin+(data.bounds.zMax-data.bounds.zMin)*row/(h-1);
+        for(let row=0;row<hgt;row+=stride) for(let col=0;col<w;col+=stride){
+          const i=row*w+col, cls=derivedClassAt(data,row,col); if(cls!==1&&cls!==2&&cls!==3)continue;
+          const hash=((i*2654435761)>>>0)%1000/1000;
+          if(cls===3&&hash>0.35)continue; // 農地稀疏灌木
+          if(cls===1&&hash>0.92)continue;
+          const x=data.bounds.xMin+(data.bounds.xMax-data.bounds.xMin)*col/(w-1), z=data.bounds.zMin+(data.bounds.zMax-data.bounds.zMin)*row/(hgt-1);
+          if(nearAnyAirport(x,z,300))continue;
           const ground=(Number(data.elevation[i])||0)/10;
           if(cls===1&&tn<max){const ht=(4+((i*17)%210)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht/2,z); dummy.scale.set(ht*.24,ht,ht*.24); dummy.rotation.y=(i*2.399)%6.283; dummy.updateMatrix(); trees.setMatrixAt(tn++,dummy.matrix);}
-          else if(cls===2&&sn<max){const ht=(0.5+((i*11)%25)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht*.45,z); dummy.scale.set(ht*.7,ht*.45,ht*.7); dummy.rotation.y=(i*1.71)%6.283; dummy.updateMatrix(); shrubs.setMatrixAt(sn++,dummy.matrix);}
+          else if(sn<Math.floor(max*0.6)){const ht=(0.5+((i*11)%25)/10)/WORLD_TO_M; dummy.position.set(x,ground+ht*.45,z); dummy.scale.set(ht*.7,ht*.45,ht*.7); dummy.rotation.y=(i*1.71)%6.283; dummy.updateMatrix(); shrubs.setMatrixAt(sn++,dummy.matrix);}
         }
         trees.count=tn; shrubs.count=sn; trees.castShadow=false; shrubs.castShadow=false; scene.add(trees); scene.add(shrubs);
       }
       function buildDataDrivenBuildings(data) {
-        if(!Array.isArray(data.buildings)||!data.buildings.length)return;
-        const buildingLimit=likelyLowPower?24000:100000;
-        const list=data.buildings.slice(0,buildingLimit), geo=new THREE.BoxGeometry(1,1,1), mat=new THREE.MeshStandardMaterial({color:0xb8b5ad,roughness:.92});
-        const mesh=new THREE.InstancedMesh(geo,mat,list.length), dummy=new THREE.Object3D(); mesh.frustumCulled=false; let n=0;
-        for(const b of list){ if(!Number.isFinite(b.x)||!Number.isFinite(b.z))continue; const w=Math.max(0.4,Math.min(9,b.w||1.2)), d=Math.max(0.4,Math.min(9,b.d||1.2)), hgt=Math.max(0.3,Math.min(18,(b.h||9)/WORLD_TO_M)); dummy.position.set(b.x,hgt/2+(b.ground||0),b.z); dummy.scale.set(w,hgt,d); dummy.rotation.y=b.rot||0; dummy.updateMatrix(); mesh.setMatrixAt(n++,dummy.matrix); }
+        const buildingLimit=likelyLowPower?16000:45000;
+        const geo=new THREE.BoxGeometry(1,1,1), mat=new THREE.MeshStandardMaterial({color:0xb8b5ad,roughness:.92});
+        const mesh=new THREE.InstancedMesh(geo,mat,buildingLimit), dummy=new THREE.Object3D(); mesh.frustumCulled=false; let n=0;
+        if(Array.isArray(data.buildings)&&data.buildings.length){
+          for(const b of data.buildings.slice(0,buildingLimit)){ if(!Number.isFinite(b.x)||!Number.isFinite(b.z))continue; const w=Math.max(0.4,Math.min(9,b.w||1.2)), d=Math.max(0.4,Math.min(9,b.d||1.2)), hgt=Math.max(0.3,Math.min(18,(b.h||9)/WORLD_TO_M)); dummy.position.set(b.x,hgt/2+(b.ground||0),b.z); dummy.scale.set(w,hgt,d); dummy.rotation.y=b.rot||0; dummy.updateMatrix(); mesh.setMatrixAt(n++,dummy.matrix); }
+        } else if(Array.isArray(data.elevation)&&data.elevation.length===data.width*data.height){
+          // 無建物清冊：依他的 DEM 平坦低地推導聚落建物（程序化佈置）
+          const w=data.width, hgt=data.height, total=w*hgt, stride=Math.max(1,Math.floor(Math.sqrt(total/(buildingLimit*2.2))));
+          for(let row=0;row<hgt&&n<buildingLimit;row+=stride) for(let col=0;col<w&&n<buildingLimit;col+=stride){
+            if(derivedClassAt(data,row,col)!==4)continue;
+            const i=row*w+col, hash=((i*2246822519)>>>0)%1000/1000;
+            if(hash>0.5)continue;
+            const x=data.bounds.xMin+(data.bounds.xMax-data.bounds.xMin)*col/(w-1), z=data.bounds.zMin+(data.bounds.zMax-data.bounds.zMin)*row/(hgt-1);
+            if(nearAnyAirport(x,z,380))continue;
+            const ground=(Number(data.elevation[i])||0)/10;
+            const bw=0.7+hash*1.6, bd=0.7+((hash*7)%1)*1.6, bh=0.35+Math.pow((hash*13)%1,2)*2.6;
+            dummy.position.set(x,ground+bh/2,z); dummy.scale.set(bw,bh,bd); dummy.rotation.y=((i*1.37)%6.283); dummy.updateMatrix(); mesh.setMatrixAt(n++,dummy.matrix);
+          }
+        }
         mesh.count=n; mesh.castShadow=false; mesh.receiveShadow=false; scene.add(mesh);
       }
       function updateGroundScale() {
