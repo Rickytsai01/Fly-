@@ -124,7 +124,7 @@
   var speeds = [1, 5, 10, 20];
   var speedIndex = 0;
   var invertY = false;
-  var peer = null, conn = null;
+  var peer = null, conn = null, unavailableRetries = 0;
 
   var statusEl = document.getElementById('status');
   function setStatus(text, ok) {
@@ -161,6 +161,7 @@
     }
     if (conn) { try { conn.close(); } catch (e) {} }
     if (peer) { try { peer.destroy(); } catch (e) {} }
+    unavailableRetries = 0;
     setStatus('連接中…（電腦遊戲要開著，配對碼要在右上角）');
     var connectTimeout = setTimeout(function () { if (!conn || !conn.open) setStatus('連不上：請確認電腦遊戲已開啟、配對碼正確、兩邊都有網路，再按一次連接'); }, 12000);
     peer = new Peer(undefined, { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } });
@@ -177,7 +178,14 @@
     peer.on('disconnected', function () { setStatus('與連線伺服器斷線，自動重連中…'); try { peer.reconnect(); } catch (e) {} });
     peer.on('error', function (err) {
       clearTimeout(connectTimeout);
-      if (err && err.type === 'peer-unavailable') setStatus('找不到這個配對碼：請確認電腦遊戲已開啟且配對碼沒換過，再按一次連接');
+      if (err && err.type === 'peer-unavailable') {
+        // 電腦端可能還在向連線伺服器註冊配對碼，自動重試幾次再判定
+        if (unavailableRetries < 3) {
+          unavailableRetries++;
+          setStatus('正在找電腦遊戲…自動重試 ' + unavailableRetries + '/3');
+          setTimeout(function () { document.getElementById('connectBtn').click(); }, 2000);
+        } else setStatus('找不到這個配對碼：可能是配對碼打錯、電腦換了新碼，或遊戲還沒完成連線建立。請看電腦右上角最新配對碼再輸入');
+      }
       else if (err && (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error')) setStatus('連線伺服器連不上，請檢查網路後再按一次連接');
       else setStatus('連接失敗：' + (err && err.type ? err.type : '未知錯誤') + '，請重試');
     });

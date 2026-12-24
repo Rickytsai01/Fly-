@@ -201,12 +201,14 @@
     if (conn) { try { conn.close(); } catch (e) {} conn = null; }
     if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
     if (!keepCode || !code) code = randomCode();
-    codeEl.textContent = code;
+    codeEl.textContent = '------'; // Peer 註冊成功前不顯示配對碼，避免手機輸入未註冊的碼被誤判遊戲未開啟
+    btn.textContent = '配對碼 建立中…';
     setStatus('正在建立配對碼…', false);
 
     loadPeerJs().then(function () {
       peer = new window.Peer('fly-ricky-' + code, { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } });
       peer.on('open', function () {
+        codeEl.textContent = code;
         setStatus('等待手機連接…手機輸入上面配對碼', false);
       });
       peer.on('connection', function (c) {
