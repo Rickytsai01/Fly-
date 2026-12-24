@@ -5195,9 +5195,17 @@
           pos[i*3+2]=originZ+(globalR+r)*TERRAIN_TILE_WORLD_STEP-1;
           let elevM=valid?v:((taiwanMapData?sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]):null)??-7)*10; // nodata 用已填補概覽高程，不變湖泊
           if(elevM<0 && taiwanMapData){ const ov=sampleOverviewElevation(taiwanMapData,pos[i*3],pos[i*3+2]); if(ov!==null && ov>0.5) elevM=Math.max(ov*10,2); } // 內陸負高程不是湖，用概覽高程著陸地色
-          pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],Math.max(elevM/10,-1.4))-0.35; // 圖磚低於概覽地形，海岸接縫不閃
-          let hex=0x8f9560;
-          if(elevM<0)hex=0x246d91; else if(elevM>3000)hex=0xe5e3dc; else if(elevM>1800)hex=0x77766e; else if(elevM>700)hex=0x315c3c; else if(elevM>250)hex=0x416f42; else if(elevM>80)hex=0x66834d;
+          // 白色區塊根源：海岸圖磚大量 nodata/0 高程（海面）舊版著淺色 0x8f9560
+          // 且高度 -0.35 浮在海面 -0.65 之上，整張圖磚變直線邊界的淺色方塊蓋住海與平原。
+          // 修法：高程<=0 一律當海，沉到海面下讓海面顯示；低地平原改與概覽地形
+          // 相同的飽和綠，圖磚範圍內外顏色連續，不再有方塊邊界。
+          if(elevM<=0){
+            pos[i*3+1]=-1.75; // 海面 -0.65 之下，圖磚海域不遮海
+          } else {
+            pos[i*3+1]=flattenAirportHeight(pos[i*3],pos[i*3+2],Math.max(elevM/10,0.14))-0.35; // 圖磚低於概覽地形，海岸接縫不閃
+          }
+          let hex;
+          if(elevM<=0)hex=0x0b5e83; else if(elevM<=2)hex=0xe3cf9a; else if(elevM>3000)hex=0xe8e7df; else if(elevM>1800)hex=0x5d6b52; else if(elevM>500)hex=0x1e5c33; else if(elevM>80)hex=0x3f7d3a; else hex=0x6f9e3f;
           const rr=((hex>>16)&255)/255, gg=((hex>>8)&255)/255, bb=(hex&255)/255;
           col[i*3]=rr; col[i*3+1]=gg; col[i*3+2]=bb;
         }
