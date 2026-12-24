@@ -1252,7 +1252,7 @@
         waveCtx.putImageData(waveImg,0,0);
         const waveNormal=new THREE.CanvasTexture(waveCanvas); waveNormal.wrapS=waveNormal.wrapT=THREE.RepeatWrapping; waveNormal.repeat.set(90,90); waveNormal.encoding=THREE.LinearEncoding;
         oceanWaveNormal=waveNormal;
-        const oceanMat = new THREE.MeshPhysicalMaterial({ color: 0x123f59, roughness: 0.105, metalness: 0.0, envMapIntensity: 1.8, normalMap: waveNormal, normalScale: new THREE.Vector2(0.22,0.22), clearcoat: 0.92, clearcoatRoughness: 0.075 });
+        const oceanMat = new THREE.MeshPhysicalMaterial({ color: 0x123f59, roughness: 0.105, metalness: 0.0, envMapIntensity: 1.8, normalMap: waveNormal, normalScale: new THREE.Vector2(0.08,0.08), clearcoat: 0.3, clearcoatRoughness: 0.35 });
         const ocean = new THREE.Mesh(oceanGeo, oceanMat);
         ocean.userData.waveNormal=waveNormal;
         ocean.rotation.x = -Math.PI / 2;
@@ -5085,7 +5085,7 @@
           else p.obj.rotation.z += rawDt * p.speed;
         }
         // Slow normal-map drift gives the sea changing sun glints without costly reflection cameras.
-        if(oceanWaveNormal){ oceanWaveNormal.offset.x=(now*0.000006)%1; oceanWaveNormal.offset.y=(now*0.0000035)%1; }
+        if(oceanWaveNormal){ oceanWaveNormal.offset.x=(now*0.0000015)%1; oceanWaveNormal.offset.y=(now*0.0000009)%1; } // 海面波紋慢速漂移，不閃爍
         if (!state.isPaused) {
           if (state.phase === 'FLIGHT') {
             state.autoTimeCycleTimer += rawDt;
@@ -5202,6 +5202,7 @@
       }
       function updateHighDetailTerrain(now) {
         if(!terrainTileIndex||!terrainTileGroup||state.phase==='ENDED') return; // 選單/登機也預載機場周邊 20m 圖磚
+        terrainTileGroup.visible = !(window.__flyIntroOrbit && window.__flyIntroOrbit.active); // 開場高空只看完整概覽地形，避免圖磚接縫條紋/破洞感
         if(now-terrainTileLastUpdate<250) return;
         terrainTileLastUpdate=now;
         const x=state.pos.x,z=state.pos.z;
@@ -5340,9 +5341,9 @@
         // DTM is loaded we intentionally skip that builder, so create these shared
         // environment elements without duplicating its synthetic island terrain.
         const oceanGeo=new THREE.PlaneGeometry(180000,180000);
-        const oceanMat=new THREE.MeshPhysicalMaterial({color:0x0b5578,roughness:0.24,metalness:0.02,clearcoat:0.72,clearcoatRoughness:0.18});
+        const oceanMat=new THREE.MeshPhysicalMaterial({color:0x0b5578,roughness:0.42,metalness:0.0,clearcoat:0.25,clearcoatRoughness:0.4}); // 粗糙度提高、清漆降低，海面反光不閃爍
         const ocean=new THREE.Mesh(oceanGeo,oceanMat);
-        ocean.rotation.x=-Math.PI/2; ocean.position.y=-0.65; ocean.receiveShadow=false; ocean.castShadow=false;
+        ocean.rotation.x=-Math.PI/2; ocean.position.y=-0.25; ocean.receiveShadow=false; ocean.castShadow=false;
         ocean.frustumCulled=false; scene.add(ocean);
         const cloudGroup=new THREE.Group();
         const puffGeo=new THREE.DodecahedronGeometry(75,1);
@@ -5386,7 +5387,7 @@
           const i=srcRow*w+srcCol, vi=row*renderW+col;
           const elev=Number(data.elevation[i])||0;
           const x=xMin+(xMax-xMin)*col/(renderW-1), z=zMin+(zMax-zMin)*row/(renderH-1);
-          p.setX(vi,x); p.setZ(vi,z); p.setY(vi,flattenAirportHeight(x,z,elev/10));
+          p.setX(vi,x); p.setZ(vi,z); p.setY(vi,flattenAirportHeight(x,z,elev<=0?-1.4:elev/10)); // 海域頂點沉到海面下，避免與海面 z-fighting 閃爍
           const hasLandcover=Number(data.metadata?.landcoverTileCount||0)>0; const lc=hasLandcover?(data.landcover?.[i]??0):0; const c=new THREE.Color();
           // Land-cover codes: 1 forest, 2 shrub/grass, 3 agriculture, 4 built-up, 5 water, 6 bare/rock.
           if(lc===1)c.setHex(0x174b2c); else if(lc===2)c.setHex(0x56834b); else if(lc===3)c.setHex(0x8c9a48); else if(lc===4)c.setHex(0x777b7e); else if(lc===5)c.setHex(0x247eaa); else if(lc===6)c.setHex(0x77736c);
@@ -5412,7 +5413,8 @@
         buildDataDrivenVegetation(data);
         buildDataDrivenBuildings(data);
         loadOfficialTaiwanBasemap(data, mesh);
-        loadAirportOrthophotoPatches(data);
+        // 不載入機場正射影像方塊：12km 方塊與地形深度交錯會形成一條一條的衛星圖條紋與破洞感；全島底圖完整填滿地圖。
+        // loadAirportOrthophotoPatches(data);
         AIRPORTS.forEach(ap => buildAirport(ap));
         return true;
       }
@@ -5577,7 +5579,7 @@
         // Disable the old flat cloud-shadow plane: it intersected sloped terrain and caused visible clipping artifacts.
         refreshPbrEnvironment(new THREE.Vector3(0.42,0.82,-0.38),0x9bc9e8,0x2869a8,0xffefcf,95);
         solarGlare.position.set(1800,3200,-1500);
-        camera.near=0.2; camera.far=50000; camera.updateProjectionMatrix();
+        camera.near=0.2; camera.far=120000; camera.updateProjectionMatrix();
         populateAirportSelects();
         applyAllWidgetTransforms();
         applyControlModeUI();
