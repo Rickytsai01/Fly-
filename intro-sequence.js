@@ -27,14 +27,16 @@
 
   var MAP_SECONDS = 14; // 七座機場各約 1.9 秒，高雄排最後也有完整介紹時間
   // 七座機場標記：六座為遊戲既有機場座標，松山為介紹標記（不新增可飛機場）
+  // 標記座標依真實地理位置：TWD97 DEM 座標（桃園 TPE 原點，1 世界單位=10m），
+  // 與 data/taiwan-map.json airports 一致；松山依經緯度 25.069N,121.552E 換算。
   var MARKERS = [
     { code: 'TPE', x: 0, z: 0, name: '桃園國際機場', caption: '北部樞紐：桃園 TPE' },
-    { code: 'TSA', x: 350, z: 320, name: '松山機場', caption: '首都門戶：松山 TSA' },
-    { code: 'RMQ', x: -3800, z: 4800, name: '台中清泉崗機場', caption: '中部樞紐：台中 RMQ' },
-    { code: 'MZG', x: -9200, z: 6200, name: '澎湖馬公機場', caption: '離島：澎湖 MZG' },
-    { code: 'HUN', x: 4600, z: 4400, name: '花蓮機場', caption: '東部海岸：花蓮 HUN' },
-    { code: 'TTT', x: 3400, z: 10800, name: '台東豐年機場', caption: '東南門戶：台東 TTT' },
-    { code: 'KHH', x: -4800, z: 13200, name: '高雄國際機場', caption: '南部樞紐：高雄 KHH' }
+    { code: 'TSA', x: 3198, z: 84, name: '松山機場', caption: '首都門戶：松山 TSA' },
+    { code: 'RMQ', x: -6215, z: 9023, name: '台中清泉崗機場', caption: '中部樞紐：台中 RMQ' },
+    { code: 'MZG', x: -16365, z: 16670, name: '澎湖馬公機場', caption: '離島：澎湖 MZG' },
+    { code: 'HUN', x: 3913, z: 11684, name: '花蓮機場', caption: '東部海岸：花蓮 HUN' },
+    { code: 'TTT', x: -1318, z: 25748, name: '台東豐年機場', caption: '東南門戶：台東 TTT' },
+    { code: 'KHH', x: -9046, z: 27702, name: '高雄國際機場', caption: '南部樞紐：高雄 KHH' }
   ];
 
   var stage = 'START';
@@ -162,10 +164,10 @@
     if (!game || !game.camera || typeof THREE === 'undefined') return;
     els.forEach(function (item) {
       var v = new THREE.Vector3(item.x, 60, item.z).project(game.camera);
-      var behind = v.z > 1;
-      item.el.style.display = behind ? 'none' : 'block';
-      var px = Math.max(64, Math.min(window.innerWidth - 64, (v.x * 0.5 + 0.5) * window.innerWidth));
-      var py = Math.max(54, Math.min(window.innerHeight - 90, (-v.y * 0.5 + 0.5) * window.innerHeight));
+      var offscreen = v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.05;
+      item.el.style.display = offscreen ? 'none' : 'block';
+      var px = (v.x * 0.5 + 0.5) * window.innerWidth;
+      var py = (-v.y * 0.5 + 0.5) * window.innerHeight;
       item.el.style.left = px + 'px';
       item.el.style.top = py + 'px';
     });
@@ -179,8 +181,7 @@
     var game = window.__flyGame || {};
     var airports = game.airports || [];
     var els = MARKERS.map(function (m) {
-      var ap = airports.filter(function (a) { return a.code === m.code; })[0];
-      var x = ap ? ap.x : m.x, z = ap ? ap.z : m.z;
+      var x = m.x, z = m.z; // 真實地理座標，不受 DEM 非同步載入時機影響
       var el = document.createElement('div');
       el.className = 'marker dim';
       el.innerHTML = '<div class="lbl">' + m.name + ' ' + m.code + '</div><div class="dot"></div>';
@@ -205,8 +206,10 @@
       var p = Math.min(1, t / MAP_SECONDS);
       var eased = p * p * (3 - 2 * p);
       window.__flyIntroOrbit.angle = -Math.PI / 2 + eased * Math.PI * 2;
-      window.__flyIntroOrbit.radius = 26500 - eased * 2500;
-      window.__flyIntroOrbit.height = 19500 - eased * 1800;
+      var aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      var fit = Math.max(1, Math.min(2.3, 1.12 / aspect)); // 直式手機視野窄，鏡頭拉遠讓全島含澎湖入鏡
+      window.__flyIntroOrbit.radius = (26500 - eased * 2500) * fit;
+      window.__flyIntroOrbit.height = (19500 - eased * 1800) * fit;
       barFill.style.width = (p * 100) + '%';
       var segT = Math.max(0, t - 0.8); var idx = Math.min(els.length - 1, Math.floor(segT / ((MAP_SECONDS - 0.8) / els.length)));
       els.forEach(function (item, i) { item.el.className = 'marker ' + (i <= idx ? 'lit' : 'dim'); });

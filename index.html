@@ -846,14 +846,16 @@
       }
 
       const AIRPORTS = [
+        // 機場座標依真實地理位置（TWD97 DEM 座標，以桃園 TPE 為原點，1 世界單位=10m）；
+        // 不等 DEM 非同步載入才修正，避免開場介紹標記落在壓縮的舊座標。
         // Published runway axes are modeled for each airport; Taoyuan includes both parallel runways.
         // Length/width are published meters converted to the simulator's 10 m/world-unit scale.
         { code: 'TPE', name: '桃園國際機場', en: 'Taoyuan Intl', x: 0 * M_TO_WORLD, z: 0 * M_TO_WORLD, rwyHeading: 49.08, rwyLen: 3660 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, rwyCenterOffsetX: -252.9 * M_TO_WORLD, rwyCenterOffsetZ: -380.5 * M_TO_WORLD, parallelRunway: { designation: '05R/23L', heading: 49.07, length: 3800 * M_TO_WORLD, width: 60 * M_TO_WORLD, centerX: 594.7 * M_TO_WORLD, centerZ: 882.7 * M_TO_WORLD, localX: 1509 * M_TO_WORLD, localZ: 187 * M_TO_WORLD }, landmark: 'tpe' },
-        { code: 'RMQ', name: '台中清泉崗機場', en: 'Taichung Cingcyuangang', x: -38000 * M_TO_WORLD, z: 48000 * M_TO_WORLD, rwyHeading: 176.69, rwyLen: 3659 * M_TO_WORLD, rwyWidth: 61 * M_TO_WORLD, landmark: 'rmq' },
-        { code: 'HUN', name: '花蓮機場', en: 'Hualien Airport', x: 46000 * M_TO_WORLD, z: 44000 * M_TO_WORLD, rwyHeading: 26.32, rwyLen: 2751 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'hun' },
-        { code: 'MZG', name: '澎湖馬公機場', en: 'Penghu Magong Airport', x: -92000 * M_TO_WORLD, z: 62000 * M_TO_WORLD, rwyHeading: 18.22, rwyLen: 3000 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'mzg' },
-        { code: 'TTT', name: '台東豐年機場', en: 'Taitung Fongnian', x: 34000 * M_TO_WORLD, z: 108000 * M_TO_WORLD, rwyHeading: 38.64, rwyLen: 2438 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'ttt' },
-        { code: 'KHH', name: '高雄國際機場', en: 'Kaohsiung Intl', x: -48000 * M_TO_WORLD, z: 132000 * M_TO_WORLD, rwyHeading: 91.90, rwyLen: 3150 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, landmark: 'khh' }
+        { code: 'RMQ', name: '台中清泉崗機場', en: 'Taichung Cingcyuangang', x: -62146 * M_TO_WORLD, z: 90235 * M_TO_WORLD, rwyHeading: 176.69, rwyLen: 3659 * M_TO_WORLD, rwyWidth: 61 * M_TO_WORLD, landmark: 'rmq' },
+        { code: 'HUN', name: '花蓮機場', en: 'Hualien Airport', x: 39129 * M_TO_WORLD, z: 116840 * M_TO_WORLD, rwyHeading: 26.32, rwyLen: 2751 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'hun' },
+        { code: 'MZG', name: '澎湖馬公機場', en: 'Penghu Magong Airport', x: -163654 * M_TO_WORLD, z: 166696 * M_TO_WORLD, rwyHeading: 18.22, rwyLen: 3000 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'mzg' },
+        { code: 'TTT', name: '台東豐年機場', en: 'Taitung Fongnian', x: -13181 * M_TO_WORLD, z: 257479 * M_TO_WORLD, rwyHeading: 38.64, rwyLen: 2438 * M_TO_WORLD, rwyWidth: 45 * M_TO_WORLD, landmark: 'ttt' },
+        { code: 'KHH', name: '高雄國際機場', en: 'Kaohsiung Intl', x: -90465 * M_TO_WORLD, z: 277025 * M_TO_WORLD, rwyHeading: 91.90, rwyLen: 3150 * M_TO_WORLD, rwyWidth: 60 * M_TO_WORLD, landmark: 'khh' }
       ];
 
       function getAirportRunwaySet(ap) {
