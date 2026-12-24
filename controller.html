@@ -10,7 +10,7 @@
     font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif; touch-action: none;
     -webkit-user-select: none; user-select: none; }
   /* 頂欄：一列搞定，不換行擠壓操控區 */
-  #topbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; height: 40px;
+  #topbar { display: flex; align-items: center; gap: 8px; padding: 4px calc(12px + env(safe-area-inset-right)) 4px calc(12px + env(safe-area-inset-left)); height: 48px;
     white-space: nowrap; overflow: hidden; }
   #topbar .title { font-weight: 800; font-size: 15px; }
   #codeInput { width: 104px; padding: 7px 8px; border-radius: 10px; border: 1px solid #475569;
@@ -20,18 +20,18 @@
   .pill:active { background: #334155; }
   #status { color: #fbbf24; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
   #status.ok { color: #4ade80; }
-  #pad { position: relative; height: calc(100dvh - 40px); }
+  #pad { position: relative; height: calc(100dvh - 48px); }
   /* 肩部鍵：左右上角，矮一點不佔空間 */
   .shoulder { position: absolute; top: 4px; display: flex; gap: 8px; z-index: 3; }
-  #shoulderL { left: 14px; } #shoulderR { right: 14px; }
-  .shoulder button { width: 64px; height: 32px; border-radius: 12px; border: 1px solid #475569;
+  #shoulderL { left: calc(14px + env(safe-area-inset-left)); } #shoulderR { right: calc(14px + env(safe-area-inset-right)); }
+  .shoulder button { width: 72px; height: 32px; padding: 0; white-space: nowrap; border-radius: 12px; border: 1px solid #475569;
     background: #1e293b; color: #e2e8f0; font-weight: 800; font-size: 14px; touch-action: none; }
   .shoulder button.pressed, .face button.pressed { background: #2563eb; border-color: #93c5fd; }
   /* 雙搖桿：下方左右對稱（PS5 式），尺寸跟著螢幕高度縮放 */
   .stick { position: absolute; bottom: 8px; width: min(34vmin, 150px); height: min(34vmin, 150px);
     border-radius: 50%; border: 2px solid rgba(148,163,184,.55);
     background: radial-gradient(circle, rgba(30,41,59,.35), rgba(15,23,42,.85)); touch-action: none; }
-  #stickL { left: 16px; } #stickR { left: 57%; }
+  #stickL { left: calc(16px + env(safe-area-inset-left)); } #stickR { left: 57%; }
   .knob { position: absolute; left: 50%; top: 50%; width: 43%; height: 43%; border-radius: 50%;
     transform: translate(-50%, -50%); background: radial-gradient(circle at 35% 30%, #64748b, #1e293b);
     border: 2px solid #94a3b8; pointer-events: none; }
@@ -47,7 +47,7 @@
   #btnTeleport { border-color: rgba(34,211,238,.8); color: #a5f3fc; font-size: 14px; }
   #btnTeleport:disabled { opacity: .45; }
   /* △○✕□：右上方，跟右搖桿上下錯開 */
-  .face { position: absolute; right: 16px; top: 44px; width: min(31vmin, 140px); height: min(31vmin, 140px); }
+  .face { position: absolute; right: calc(16px + env(safe-area-inset-right)); top: 44px; width: min(31vmin, 140px); height: min(31vmin, 140px); }
   .face button { position: absolute; width: 40%; height: 40%; border-radius: 50%;
     border: 2px solid #475569; background: #1e293b; color: #e2e8f0; font-size: 13px;
     font-weight: 700; line-height: 1.25; touch-action: none; }
@@ -57,6 +57,13 @@
   #btnSquare { left: 0; top: 30%; }
   /* Options：正中央上方小小一顆 */
   #btnOptions { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); z-index: 3; }
+  @media (max-height: 340px) {
+    #circles button { font-size: 10px; line-height: 1.15; padding: 4px; }
+    #btnSpeed, #btnTeleport { font-size: 12px; }
+    .face button { font-size: 11px; line-height: 1.15; }
+    .shoulder button { font-size: 13px; }
+    #circles { top: 40px; }
+  }
   @media (orientation: portrait) {
     #topbar .title { display: none; }
     #stickR { left: auto; right: 22px; }

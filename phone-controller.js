@@ -26,11 +26,11 @@
   // ---------- UI ----------
   var style = document.createElement('style');
   style.textContent =
-    '#flyPcBtn{position:fixed;right:14px;top:14px;z-index:9998;padding:10px 14px;border-radius:999px;' +
+    '#flyPcBtn{position:fixed;right:14px;top:14px;z-index:45;padding:10px 14px;border-radius:999px;' +
     'border:1px solid rgba(148,163,184,.6);background:rgba(2,6,23,.85);color:#e2e8f0;font:600 14px system-ui;' +
     'cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.35)}' +
     '#flyPcBtn.on{border-color:#22c55e;color:#bbf7d0}' +
-    '#flyPcPanel{position:fixed;right:14px;top:62px;z-index:9998;width:300px;max-width:calc(100vw - 28px);' +
+    '#flyPcPanel{position:fixed;right:14px;top:112px;z-index:45;max-height:calc(100dvh - 126px);overflow-y:auto;touch-action:pan-y;width:300px;max-width:calc(100vw - 28px);' +
     'padding:16px;border-radius:16px;border:1px solid rgba(148,163,184,.5);background:rgba(2,6,23,.94);' +
     'color:#e2e8f0;font:14px/1.55 system-ui;box-shadow:0 10px 34px rgba(0,0,0,.45);display:none}' +
     '#flyPcPanel .code{font-size:40px;font-weight:800;letter-spacing:8px;text-align:center;margin:6px 0;color:#fff}' +
@@ -256,4 +256,7 @@
   var gzScript = document.createElement('script');
   gzScript.src = 'goal-zone.js';
   document.head.appendChild(gzScript);
+  var scScript = document.createElement('script');
+  scScript.src = 'sim-completion.js';
+  document.head.appendChild(scScript);
 })();

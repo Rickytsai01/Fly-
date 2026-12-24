@@ -82,3 +82,8 @@ v8 validation:
 - 20m terrain tile binary validation: 1,525 tiles PASS.
 - New v8 touchdown geometry/source regression: PASS (both runway directions; lateral/late/heading rejection; source guards).
 - Browser/WebGL/WMS CORS and complete flight-physics landing tests are NOT yet verified.
+
+v11 - 破圖修正與未完成部分補完（不新增飛機/機場）:
+1. 破圖：機場壓平避免地形戳穿跑道；跑道/滑行道/標線 polygonOffset 分層防 z-fighting 閃爍；透明雲/雨/風暴/螺旋槳模糊盤 depthWrite 修正；天空/雲層/太陽眩光 renderOrder；海面法線貼圖接縫；InstancedMesh frustumCulled 修正（房屋/窗戶/屋頂/樹木/建築被誤裁切消失）；相機 near 平面依視角調整；HUD/提示/面板在小螢幕不重疊不截斷；手機搖桿 safe-area 與矮螢幕字體。
+2. 補完：ISA 溫度/氣壓/密度/密度高度模型並接入飛行物理（每趟航班 ISA 偏差）；亂流與低空風切警告；天氣資訊牌；既有六座機場的地勤車輛、停機坪/空橋/滑行道指示牌；AI 交通機（出發/目的地五邊飛行 + 交通警告，純視覺無碰撞）。
+3. 仍未完成/未驗證：完整 gate-to-gate（引擎啟動/pushback/實測滑行路線）、重心模型、光線追蹤、實體手把與手機 GPU 效能驗證、真實瀏覽器端到端飛行。依使用者指示不新增飛機與機場。

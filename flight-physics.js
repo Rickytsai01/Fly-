@@ -34,6 +34,45 @@
     return rho11 * Math.exp(-G * (h - 11000) / (r * t11));
   }
 
+  // ISA 標準大氣（含每趟航班的 ISA 偏差）：溫度、氣壓、密度、密度高度。
+  function isaAtmosphere(altitudeM, deltaIsaC = 0) {
+    const h = Math.max(0, Number(altitudeM) || 0);
+    const delta = clamp(Number(deltaIsaC) || 0, -30, 40);
+    const t0 = 288.15 + delta;
+    const lapse = 0.0065;
+    let temperatureK, pressurePa;
+    if (h <= 11000) {
+      temperatureK = Math.max(180, t0 - lapse * h);
+      pressurePa = 101325 * Math.pow(Math.max(0.01, temperatureK / t0), G / (287.05287 * lapse));
+    } else {
+      const t11 = Math.max(180, t0 - lapse * 11000);
+      const p11 = 101325 * Math.pow(Math.max(0.01, t11 / t0), G / (287.05287 * lapse));
+      temperatureK = t11;
+      pressurePa = p11 * Math.exp(-G * (h - 11000) / (287.05287 * t11));
+    }
+    const densityKgM3 = pressurePa / (287.05287 * temperatureK);
+    // 密度高度：同密度在標準大氣中的高度（二分逼近）。
+    let lo = 0, hi = 15000;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (airDensity(mid) > densityKgM3) lo = mid; else hi = mid;
+    }
+    return {
+      temperatureC: temperatureK - 273.15,
+      pressureHpa: pressurePa / 100,
+      densityKgM3,
+      densityAltitudeM: (lo + hi) / 2
+    };
+  }
+
+  // 確定性亂流/風切垂直陣風：多重正弦合成，時間加速下也穩定，不用逐格隨機。
+  function turbulenceVerticalMs(timeSeconds, intensityMs = 0) {
+    const t = Number(timeSeconds) || 0;
+    const amp = Math.max(0, Number(intensityMs) || 0);
+    if (amp <= 0) return 0;
+    return amp * (0.55 * Math.sin(t * 1.7) + 0.30 * Math.sin(t * 2.9 + 1.3) + 0.15 * Math.sin(t * 5.3 + 2.1));
+  }
+
   function calculateAero(input, spec, environment = {}) {
     const speed = Math.max(0, Number(input.speedMs) || 0);
     const verticalSpeed = Number(input.verticalSpeedMs) || 0;
@@ -129,7 +168,7 @@
     };
   }
 
-  const api = { G, KNOT_TO_MS, airDensity, windComponents, groundVelocity, calculateAero, throttleForTargetSpeed, pitchForVerticalAcceleration, step };
+  const api = { G, KNOT_TO_MS, airDensity, isaAtmosphere, turbulenceVerticalMs, windComponents, groundVelocity, calculateAero, throttleForTargetSpeed, pitchForVerticalAcceleration, step };
   root.FlightPhysics = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : window);
