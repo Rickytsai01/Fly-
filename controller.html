@@ -38,14 +38,16 @@
   .stickLabel { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center;
     font-size: 11px; color: #94a3b8; pointer-events: none; }
   /* 兩個圓圈：左上方（原本十字鍵位置），縮小一點留呼吸空間 */
-  #circles { position: absolute; left: 50%; top: 42px; transform: translateX(-50%); display: flex; gap: 14px; z-index: 2; }
-  #circles button { width: min(18vmin, 78px); height: min(18vmin, 78px); border-radius: 50%;
+  #circles { position: absolute; left: 50%; top: 42px; transform: translateX(-50%); display: flex; gap: 10px; z-index: 2; }
+  #circles button { width: min(15.5vmin, 70px); height: min(15.5vmin, 70px); border-radius: 50%;
     border: 2px solid #475569; background: #1e293b; color: #e2e8f0; font-weight: 800;
     font-size: 12px; line-height: 1.25; padding: 6px; touch-action: none; }
   #btnAutopilot.on { background: #14532d; border-color: #22c55e; color: #bbf7d0; }
   #btnSpeed { font-size: 15px; }
   #btnTeleport { border-color: rgba(34,211,238,.8); color: #a5f3fc; font-size: 14px; }
   #btnTeleport:disabled { opacity: .45; }
+  #btnBoost { border-color: rgba(251,146,60,.85); color: #fed7aa; font-size: 14px; }
+  #btnBoost:disabled { opacity: .45; }
   /* △○✕□：右上方，跟右搖桿上下錯開 */
   .face { position: absolute; right: calc(16px + env(safe-area-inset-right)); top: 44px; width: min(31vmin, 140px); height: min(31vmin, 140px); }
   .face button { position: absolute; width: 40%; height: 40%; border-radius: 50%;
@@ -95,6 +97,7 @@
     <button type="button" id="btnAutopilot">不聰明的自動駕駛<br><span id="apState">關</span></button>
     <button type="button" id="btnSpeed">倍速<br><span id="speedState">1x</span></button>
     <button type="button" id="btnTeleport">🌀 傳送<br><span id="tpState">5km</span></button>
+    <button type="button" id="btnBoost">🚀 加速<br><span id="boostState">3秒</span></button>
   </div>
 
   <button class="pill" id="btnOptions" type="button" data-btn="options">Options 暫停</button>
@@ -119,7 +122,7 @@
     lx: 0, ly: 0, rx: 0, ry: 0,
     buttons: { l1: false, l2: false, r1: false, r2: false,
       triangle: false, circle: false, cross: false, square: false, options: false },
-    autopilot: false, speed: 1, teleport: 0
+    autopilot: false, speed: 1, teleport: 0, boost: 0
   };
   var speeds = [1, 5, 10, 20];
   var speedIndex = 0;
@@ -137,7 +140,7 @@
       conn.send({
         lx: state.lx, ly: invertY ? -state.ly : state.ly,
         rx: state.rx, ry: state.ry,
-        buttons: state.buttons, autopilot: state.autopilot, speed: state.speed, teleport: state.teleport
+        buttons: state.buttons, autopilot: state.autopilot, speed: state.speed, teleport: state.teleport, boost: state.boost
       });
     }
   }
@@ -307,6 +310,31 @@
       tpBtn.disabled = false;
       document.getElementById('tpState').textContent = '5km';
     }, 10050);
+  });
+
+  // ---------- 加速按鈕（加速 3 秒、冷卻 8 秒） ----------
+  var boostBtn = document.getElementById('btnBoost');
+  var boostCooldownUntil = 0;
+  boostBtn.addEventListener('click', function () {
+    if (Date.now() < boostCooldownUntil) return;
+    state.boost += 1;
+    boostCooldownUntil = Date.now() + 11000;
+    send();
+    boostBtn.disabled = true;
+    var timer = setInterval(function () {
+      var remain = Math.ceil((boostCooldownUntil - Date.now()) / 1000);
+      if (remain <= 0) {
+        clearInterval(timer);
+        boostBtn.disabled = false;
+        document.getElementById('boostState').textContent = '3秒';
+      } else {
+        document.getElementById('boostState').textContent = remain > 8 ? '加速中' : '冷卻 ' + remain + 's';
+      }
+    }, 250);
+    setTimeout(function () {
+      boostBtn.disabled = false;
+      document.getElementById('boostState').textContent = '3秒';
+    }, 11050);
   });
 
   document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });

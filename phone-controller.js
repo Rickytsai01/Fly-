@@ -19,6 +19,7 @@
   var prevAutopilot = false;
   var prevSpeed = 1;
   var prevTeleport = 0;
+  var prevBoost = 0;
   var heldKeys = {}; // code -> true，目前由本程式按住的鍵
   var pulseTimer = null;
   var pulsePhase = 0;
@@ -137,6 +138,12 @@
       prevTeleport = state.teleport;
       if (window.FlyTeleport) window.FlyTeleport.cast();
       else tapKey('KeyT', 't');
+    }
+    // 加速技能：手機按一次計數 +1，這裡施放一次
+    if (typeof state.boost === 'number' && state.boost !== prevBoost) {
+      prevBoost = state.boost;
+      if (window.FlySanta) window.FlySanta.boost();
+      else tapKey('KeyR', 'r');
     }
     // 邊緣觸發按鈕：襟翼 F、起落架 G、視角 V、煞車 Space（皆為切換型）、暫停 Escape
     var edgeMap = [
@@ -287,4 +294,7 @@
   var scScript = document.createElement('script');
   scScript.src = 'sim-completion.js';
   document.head.appendChild(scScript);
+  var santaScript = document.createElement('script');
+  santaScript.src = 'santa-attack.js';
+  document.head.appendChild(santaScript);
 })();
